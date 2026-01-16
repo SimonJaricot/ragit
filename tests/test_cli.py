@@ -1,0 +1,282 @@
+"""Tests for CLI interface."""
+
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import pytest
+from typer.testing import CliRunner
+
+from ragit.cli import app, create_rag_engine, get_config
+
+runner = CliRunner()
+
+
+class TestConfig:
+    """Tests for configuration loading."""
+
+    def test_get_config_defaults(self) -> None:
+        """Test getting configuration with defaults."""
+        with patch.dict("os.environ", {}, clear=True):
+            config = get_config()
+
+            assert config["ollama_base_url"] == "http://localhost:11434"
+            assert config["embedding_model"] == "nomic-embed-text:137m-v1.5-fp16"
+            assert config["llm_model"] == "deepseek-r1:32b"
+            assert config["persist_directory"] == "./.chroma_db"
+            assert config["collection_name"] == "default"
+
+    def test_get_config_from_env(self) -> None:
+        """Test getting configuration from environment variables."""
+        env_vars = {
+            "OLLAMA_BASE_URL": "http://custom:11434",
+            "EMBEDDING_MODEL": "custom-embed",
+            "LLM_MODEL": "custom-llm",
+            "PERSIST_DIRECTORY": "./custom_db",
+            "COLLECTION_NAME": "custom",
+        }
+
+        with patch.dict("os.environ", env_vars, clear=True):
+            config = get_config()
+
+            assert config["ollama_base_url"] == "http://custom:11434"
+            assert config["embedding_model"] == "custom-embed"
+            assert config["llm_model"] == "custom-llm"
+            assert config["persist_directory"] == "./custom_db"
+            assert config["collection_name"] == "custom"
+
+
+class TestCLICommands:
+    """Tests for CLI commands."""
+
+    def test_version_command(self) -> None:
+        """Test --version flag."""
+        result = runner.invoke(app, ["--version"])
+
+        assert result.exit_code == 0
+        assert "ragit version" in result.stdout
+        assert "0.1.0" in result.stdout
+
+    def test_help_command(self) -> None:
+        """Test --help flag."""
+        result = runner.invoke(app, ["--help"])
+
+        assert result.exit_code == 0
+        assert "local-first" in result.stdout or "Ollama" in result.stdout
+
+    def test_add_help(self) -> None:
+        """Test add command help."""
+        result = runner.invoke(app, ["add", "--help"])
+
+        assert result.exit_code == 0
+        assert "Add documents" in result.stdout
+        assert "markdown" in result.stdout.lower()
+
+    def test_ask_help(self) -> None:
+        """Test ask command help."""
+        result = runner.invoke(app, ["ask", "--help"])
+
+        assert result.exit_code == 0
+        assert "Ask a question" in result.stdout
+
+
+class TestAddCommand:
+    """Tests for add command."""
+
+    @pytest.fixture
+    def mock_engine(self) -> Mock:
+        """Create mock RAG engine."""
+        engine = Mock()
+        engine.add_documents.return_value = {
+            "files_processed": 3,
+            "documents_loaded": 3,
+            "chunks_created": 10,
+            "files": ["file1.txt", "file2.md", "file3.txt"],
+        }
+        return engine
+
+    def test_add_command_success(self, mock_engine: Mock, sample_directory: Path) -> None:
+        """Test successful add command."""
+        with patch("ragit.cli.create_rag_engine", return_value=mock_engine):
+            result = runner.invoke(app, ["add", str(sample_directory)])
+
+            assert result.exit_code == 0
+            assert "Documents added successfully" in result.stdout
+            assert "Files processed: 3" in result.stdout
+            assert "Chunks created: 10" in result.stdout
+            mock_engine.add_documents.assert_called_once()
+
+    def test_add_command_with_collection(self, mock_engine: Mock, sample_text_file: Path) -> None:
+        """Test add command with custom collection."""
+        with patch("ragit.cli.create_rag_engine", return_value=mock_engine):
+            result = runner.invoke(app, ["add", str(sample_text_file), "--collection", "test"])
+
+            assert result.exit_code == 0
+            assert "Documents added successfully" in result.stdout
+
+    def test_add_command_nonexistent_path(self) -> None:
+        """Test add command with non-existent path."""
+        result = runner.invoke(app, ["add", "/nonexistent/path"])
+
+        assert result.exit_code != 0
+        # Typer will catch the path validation error
+
+    def test_add_command_value_error(self, sample_directory: Path) -> None:
+        """Test add command when no valid documents found."""
+        mock_engine = Mock()
+        mock_engine.add_documents.side_effect = ValueError("No documents found")
+
+        with patch("ragit.cli.create_rag_engine", return_value=mock_engine):
+            result = runner.invoke(app, ["add", str(sample_directory)])
+
+            assert result.exit_code == 1
+            assert "Error" in result.stdout
+
+    def test_add_command_unexpected_error(self, sample_directory: Path) -> None:
+        """Test add command with unexpected error."""
+        mock_engine = Mock()
+        mock_engine.add_documents.side_effect = Exception("Unexpected error")
+
+        with patch("ragit.cli.create_rag_engine", return_value=mock_engine):
+            result = runner.invoke(app, ["add", str(sample_directory)])
+
+            assert result.exit_code == 1
+            assert "error" in result.stdout.lower()
+
+
+class TestAskCommand:
+    """Tests for ask command."""
+
+    @pytest.fixture
+    def mock_engine(self) -> Mock:
+        """Create mock RAG engine."""
+        engine = Mock()
+        engine.query.return_value = "This is the answer to your question."
+        return engine
+
+    def test_ask_command_success(self, mock_engine: Mock) -> None:
+        """Test successful ask command."""
+        with patch("ragit.cli.create_rag_engine", return_value=mock_engine):
+            result = runner.invoke(app, ["ask", "What is this about?"])
+
+            assert result.exit_code == 0
+            assert "What is this about?" in result.stdout
+            assert "This is the answer" in result.stdout
+            mock_engine.query.assert_called_once_with("What is this about?", k=4)
+
+    def test_ask_command_with_k(self, mock_engine: Mock) -> None:
+        """Test ask command with custom k value."""
+        with patch("ragit.cli.create_rag_engine", return_value=mock_engine):
+            result = runner.invoke(app, ["ask", "Test question", "--results", "10"])
+
+            assert result.exit_code == 0
+            mock_engine.query.assert_called_once_with("Test question", k=10)
+
+    def test_ask_command_with_collection(self, mock_engine: Mock) -> None:
+        """Test ask command with custom collection."""
+        with patch("ragit.cli.create_rag_engine", return_value=mock_engine):
+            result = runner.invoke(app, ["ask", "Test?", "--collection", "mycollection"])
+
+            assert result.exit_code == 0
+            mock_engine.query.assert_called_once()
+
+    def test_ask_command_value_error(self) -> None:
+        """Test ask command with validation error."""
+        mock_engine = Mock()
+        mock_engine.query.side_effect = ValueError("Empty question")
+
+        with patch("ragit.cli.create_rag_engine", return_value=mock_engine):
+            result = runner.invoke(app, ["ask", "test"])
+
+            assert result.exit_code == 1
+            assert "Error" in result.stdout
+
+    def test_ask_command_unexpected_error(self) -> None:
+        """Test ask command with unexpected error."""
+        mock_engine = Mock()
+        mock_engine.query.side_effect = Exception("Unexpected error")
+
+        with patch("ragit.cli.create_rag_engine", return_value=mock_engine):
+            result = runner.invoke(app, ["ask", "test"])
+
+            assert result.exit_code == 1
+            assert "error" in result.stdout.lower()
+
+    def test_ask_command_markdown_rendering(self) -> None:
+        """Test that ask command uses markdown rendering."""
+        mock_engine = Mock()
+        # Response with markdown formatting
+        mock_engine.query.return_value = """
+**Bold text** and *italic text*
+
+- List item 1
+- List item 2
+
+`code snippet`
+"""
+
+        with patch("ragit.cli.create_rag_engine", return_value=mock_engine):
+            result = runner.invoke(app, ["ask", "test markdown"])
+
+            # Should succeed
+            assert result.exit_code == 0
+            # Response should be in output (markdown is rendered by Rich)
+            assert "test markdown" in result.stdout or "Answer" in result.stdout
+
+
+class TestCreateRAGEngine:
+    """Tests for RAG engine creation."""
+
+    @pytest.fixture
+    def mock_store(self) -> Mock:
+        """Create mock vector store."""
+        return Mock()
+
+    @pytest.fixture
+    def mock_rag_engine(self) -> Mock:
+        """Create mock RAG engine."""
+        return Mock()
+
+    def test_create_rag_engine_success(self, mock_store: Mock, mock_rag_engine: Mock) -> None:
+        """Test successful RAG engine creation."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.RAGEngine", return_value=mock_rag_engine),
+        ):
+            engine = create_rag_engine()
+
+            assert engine == mock_rag_engine
+
+    def test_create_rag_engine_with_custom_collection(
+        self, mock_store: Mock, mock_rag_engine: Mock
+    ) -> None:
+        """Test RAG engine creation with custom collection."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store) as mock_vs,
+            patch("ragit.cli.RAGEngine", return_value=mock_rag_engine),
+        ):
+            engine = create_rag_engine("custom_collection")
+
+            assert engine == mock_rag_engine
+            # Verify VectorStore was called with custom collection
+            call_kwargs = mock_vs.call_args.kwargs
+            assert call_kwargs["collection_name"] == "custom_collection"
+
+    def test_create_rag_engine_connection_error(self) -> None:
+        """Test RAG engine creation with connection error."""
+        from click.exceptions import Exit
+
+        with patch("ragit.cli.VectorStore", side_effect=ConnectionError("Cannot connect")):
+            with pytest.raises(Exit) as exc_info:
+                create_rag_engine()
+
+            assert exc_info.value.exit_code == 1
+
+    def test_create_rag_engine_unexpected_error(self) -> None:
+        """Test RAG engine creation with unexpected error."""
+        from click.exceptions import Exit
+
+        with patch("ragit.cli.VectorStore", side_effect=Exception("Unexpected")):
+            with pytest.raises(Exit) as exc_info:
+                create_rag_engine()
+
+            assert exc_info.value.exit_code == 1

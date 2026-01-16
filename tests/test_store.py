@@ -1,0 +1,257 @@
+"""Tests for vector store functionality."""
+
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import pytest
+
+from ragit.store import VectorStore
+
+
+@pytest.fixture
+def mock_chromadb_client() -> Mock:
+    """Mock ChromaDB client."""
+    client = Mock()
+    collection = Mock()
+    collection.count.return_value = 0
+    client.get_collection.side_effect = Exception("Collection not found")
+    client.create_collection.return_value = collection
+    return client
+
+
+@pytest.fixture
+def mock_embeddings() -> Mock:
+    """Mock Ollama embeddings."""
+    embeddings = Mock()
+    embeddings.embed_documents.return_value = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+    embeddings.embed_query.return_value = [0.1, 0.2, 0.3]
+    return embeddings
+
+
+@pytest.fixture
+def vector_store(
+    temp_persist_dir: Path, mock_chromadb_client: Mock, mock_embeddings: Mock
+) -> VectorStore:
+    """Create a VectorStore instance with mocked dependencies."""
+    with (
+        patch("ragit.store.chromadb.PersistentClient", return_value=mock_chromadb_client),
+        patch("ragit.store.OllamaEmbeddings", return_value=mock_embeddings),
+    ):
+        store = VectorStore(
+            persist_directory=temp_persist_dir,
+            collection_name="test_collection",
+        )
+        return store
+
+
+def test_vector_store_initialization(
+    temp_persist_dir: Path, mock_chromadb_client: Mock, mock_embeddings: Mock
+) -> None:
+    """Test VectorStore initialization."""
+    with (
+        patch("ragit.store.chromadb.PersistentClient", return_value=mock_chromadb_client),
+        patch("ragit.store.OllamaEmbeddings", return_value=mock_embeddings),
+    ):
+        store = VectorStore(
+            persist_directory=temp_persist_dir,
+            collection_name="test_collection",
+            embedding_model="test-model",
+            ollama_base_url="http://test:11434",
+        )
+
+        assert store.persist_directory == temp_persist_dir
+        assert store.collection_name == "test_collection"
+        assert store.embedding_model_name == "test-model"
+        assert store.ollama_base_url == "http://test:11434"
+        assert temp_persist_dir.exists()
+
+
+def test_vector_store_initialization_creates_directory(
+    tmp_path: Path, mock_chromadb_client: Mock, mock_embeddings: Mock
+) -> None:
+    """Test that VectorStore creates persist directory if it doesn't exist."""
+    persist_dir = tmp_path / "new_chroma_db"
+    assert not persist_dir.exists()
+
+    with (
+        patch("ragit.store.chromadb.PersistentClient", return_value=mock_chromadb_client),
+        patch("ragit.store.OllamaEmbeddings", return_value=mock_embeddings),
+    ):
+        VectorStore(persist_directory=persist_dir)
+
+    assert persist_dir.exists()
+
+
+def test_get_or_create_collection_creates_new(
+    temp_persist_dir: Path, mock_chromadb_client: Mock, mock_embeddings: Mock
+) -> None:
+    """Test collection creation when it doesn't exist."""
+    with (
+        patch("ragit.store.chromadb.PersistentClient", return_value=mock_chromadb_client),
+        patch("ragit.store.OllamaEmbeddings", return_value=mock_embeddings),
+    ):
+        VectorStore(persist_directory=temp_persist_dir, collection_name="new_collection")
+
+    mock_chromadb_client.get_collection.assert_called_once_with(name="new_collection")
+    mock_chromadb_client.create_collection.assert_called_once()
+
+
+def test_get_or_create_collection_gets_existing(
+    temp_persist_dir: Path, mock_embeddings: Mock
+) -> None:
+    """Test retrieving existing collection."""
+    client = Mock()
+    existing_collection = Mock()
+    client.get_collection.return_value = existing_collection
+
+    with (
+        patch("ragit.store.chromadb.PersistentClient", return_value=client),
+        patch("ragit.store.OllamaEmbeddings", return_value=mock_embeddings),
+    ):
+        VectorStore(persist_directory=temp_persist_dir, collection_name="existing")
+
+    client.get_collection.assert_called_once_with(name="existing")
+    client.create_collection.assert_not_called()
+
+
+def test_add_embeddings_success(vector_store: VectorStore) -> None:
+    """Test successful addition of embeddings."""
+    texts = ["Document 1", "Document 2"]
+    metadatas = [{"source": "file1.txt"}, {"source": "file2.txt"}]
+
+    vector_store.add_embeddings(texts, metadatas)
+
+    vector_store._embeddings.embed_documents.assert_called_once_with(texts)
+    vector_store._collection.add.assert_called_once()
+
+    # Verify the call arguments
+    call_args = vector_store._collection.add.call_args
+    assert call_args.kwargs["documents"] == texts
+    assert call_args.kwargs["metadatas"] == metadatas
+    assert len(call_args.kwargs["ids"]) == 2
+    assert len(call_args.kwargs["embeddings"]) == 2
+
+
+def test_add_embeddings_length_mismatch(vector_store: VectorStore) -> None:
+    """Test that mismatched texts and metadatas raises ValueError."""
+    texts = ["Document 1", "Document 2"]
+    metadatas = [{"source": "file1.txt"}]  # Only one metadata
+
+    with pytest.raises(ValueError, match="Length mismatch"):
+        vector_store.add_embeddings(texts, metadatas)
+
+
+def test_add_embeddings_empty_list(vector_store: VectorStore) -> None:
+    """Test adding empty lists does nothing."""
+    vector_store.add_embeddings([], [])
+
+    vector_store._embeddings.embed_documents.assert_not_called()
+    vector_store._collection.add.assert_not_called()
+
+
+def test_add_embeddings_failure(vector_store: VectorStore) -> None:
+    """Test error handling when embedding fails."""
+    vector_store._embeddings.embed_documents.side_effect = Exception("Ollama error")
+
+    with pytest.raises(RuntimeError, match="Failed to add embeddings"):
+        vector_store.add_embeddings(["Document 1"], [{"source": "file1.txt"}])
+
+
+def test_query_success(vector_store: VectorStore) -> None:
+    """Test successful query."""
+    # Mock query results
+    vector_store._collection.query.return_value = {
+        "documents": [["Document 1", "Document 2"]],
+        "metadatas": [[{"source": "file1.txt"}, {"source": "file2.txt"}]],
+        "distances": [[0.1, 0.2]],
+    }
+
+    results = vector_store.query("test query", k=2)
+
+    assert len(results) == 2
+    assert results[0]["text"] == "Document 1"
+    assert results[0]["metadata"] == {"source": "file1.txt"}
+    assert results[0]["distance"] == 0.1
+    assert results[1]["text"] == "Document 2"
+    assert results[1]["metadata"] == {"source": "file2.txt"}
+    assert results[1]["distance"] == 0.2
+
+    vector_store._embeddings.embed_query.assert_called_once_with("test query")
+    vector_store._collection.query.assert_called_once()
+
+
+def test_query_with_filter(vector_store: VectorStore) -> None:
+    """Test query with metadata filter."""
+    vector_store._collection.query.return_value = {
+        "documents": [["Document 1"]],
+        "metadatas": [[{"source": "file1.txt"}]],
+        "distances": [[0.1]],
+    }
+
+    filter_metadata = {"source": "file1.txt"}
+    vector_store.query("test query", k=1, filter_metadata=filter_metadata)
+
+    call_args = vector_store._collection.query.call_args
+    assert call_args.kwargs["where"] == filter_metadata
+
+
+def test_query_invalid_k(vector_store: VectorStore) -> None:
+    """Test query with invalid k value."""
+    with pytest.raises(ValueError, match="k must be at least 1"):
+        vector_store.query("test query", k=0)
+
+
+def test_query_empty_results(vector_store: VectorStore) -> None:
+    """Test query returning no results."""
+    vector_store._collection.query.return_value = {
+        "documents": [[]],
+        "metadatas": [[]],
+        "distances": [[]],
+    }
+
+    results = vector_store.query("test query", k=5)
+
+    assert len(results) == 0
+
+
+def test_query_failure(vector_store: VectorStore) -> None:
+    """Test error handling when query fails."""
+    vector_store._embeddings.embed_query.side_effect = Exception("Ollama error")
+
+    with pytest.raises(RuntimeError, match="Query failed"):
+        vector_store.query("test query")
+
+
+def test_get_collection_stats(vector_store: VectorStore) -> None:
+    """Test getting collection statistics."""
+    vector_store._collection.count.return_value = 42
+
+    stats = vector_store.get_collection_stats()
+
+    assert stats["collection_name"] == "test_collection"
+    assert stats["document_count"] == 42
+    assert "persist_directory" in stats
+    assert stats["embedding_model"] == "nomic-embed-text:137m-v1.5-fp16"
+
+
+def test_get_collection_stats_failure(vector_store: VectorStore) -> None:
+    """Test error handling when getting stats fails."""
+    vector_store._collection.count.side_effect = Exception("Database error")
+
+    with pytest.raises(RuntimeError, match="Failed to get collection stats"):
+        vector_store.get_collection_stats()
+
+
+def test_delete_collection(vector_store: VectorStore) -> None:
+    """Test collection deletion."""
+    vector_store.delete_collection()
+
+    vector_store._client.delete_collection.assert_called_once_with(name="test_collection")
+
+
+def test_delete_collection_failure(vector_store: VectorStore) -> None:
+    """Test error handling when deletion fails."""
+    vector_store._client.delete_collection.side_effect = Exception("Delete error")
+
+    with pytest.raises(RuntimeError, match="Failed to delete collection"):
+        vector_store.delete_collection()
