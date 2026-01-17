@@ -241,6 +241,73 @@ class TestAskCommand:
             assert "test markdown" in result.stdout or "Answer" in result.stdout
 
 
+class TestSwitchCommand:
+    """Tests for switch command."""
+
+    @pytest.fixture
+    def mock_store(self) -> Mock:
+        """Create mock vector store."""
+        store = Mock()
+        store.collection_exists.return_value = True
+        return store
+
+    def test_switch_command_success(self, mock_store: Mock) -> None:
+        """Test successful switch command."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.set_default_collection") as mock_set_default,
+            patch("ragit.cli.validate_collection_name", return_value=(True, None)),
+        ):
+            result = runner.invoke(app, ["switch", "my-collection"])
+
+            assert result.exit_code == 0
+            assert "Switched to collection 'my-collection'" in result.stdout
+            mock_set_default.assert_called_once_with("my-collection")
+            mock_store.collection_exists.assert_called_once_with("my-collection")
+
+    def test_switch_command_collection_not_exists(self, mock_store: Mock) -> None:
+        """Test switch command with non-existent collection."""
+        mock_store.collection_exists.return_value = False
+
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.validate_collection_name", return_value=(True, None)),
+        ):
+            result = runner.invoke(app, ["switch", "nonexistent"])
+
+            assert result.exit_code == 1
+            assert "does not exist" in result.stdout
+            mock_store.collection_exists.assert_called_once_with("nonexistent")
+
+    def test_switch_command_invalid_name(self) -> None:
+        """Test switch command with invalid collection name."""
+        with patch(
+            "ragit.cli.validate_collection_name",
+            return_value=(False, "Invalid name"),
+        ):
+            result = runner.invoke(app, ["switch", "ab"])
+
+            assert result.exit_code == 1
+            assert "Error" in result.stdout
+
+    def test_switch_command_connection_error(self, mock_store: Mock) -> None:
+        """Test switch command with connection error."""
+        with patch("ragit.cli.VectorStore", side_effect=ConnectionError("Cannot connect")):
+            result = runner.invoke(app, ["switch", "my-collection"])
+
+            assert result.exit_code == 1
+            assert "Error" in result.stdout
+            assert "Ollama" in result.stdout
+
+    def test_switch_command_unexpected_error(self, mock_store: Mock) -> None:
+        """Test switch command with unexpected error."""
+        with patch("ragit.cli.VectorStore", side_effect=Exception("Unexpected")):
+            result = runner.invoke(app, ["switch", "my-collection"])
+
+            assert result.exit_code == 1
+            assert "error" in result.stdout.lower()
+
+
 class TestCreateRAGEngine:
     """Tests for RAG engine creation."""
 
