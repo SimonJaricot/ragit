@@ -13,7 +13,7 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
-from ragit.core import RAGEngine
+from ragit.core import RAGEngine, set_default_collection, validate_collection_name
 from ragit.store import VectorStore
 
 # Load environment variables
@@ -249,6 +249,108 @@ def ask(
 
     except ValueError as e:
         console.print(f"[bold red]Error:[/bold red] {e}")
+        raise typer.Exit(1)
+    except Exception as e:
+        console.print(f"[bold red]Unexpected error:[/bold red] {e}")
+        raise typer.Exit(1)
+
+
+@app.command()
+def create(
+    collection: str = typer.Argument(..., help="Name of the collection to create"),
+    set_default: bool = typer.Option(
+        False,
+        "--set-default",
+        "-d",
+        help="Set this collection as default",
+    ),
+) -> None:
+    """Create a new empty collection.
+
+    Collection names must:
+    - Be 3-63 characters long
+    - Start with a letter or underscore
+    - Contain only letters, numbers, underscores, and hyphens
+
+    Examples:
+        ragit create my-collection
+        ragit create work-docs --set-default
+    """
+    # Validate collection name
+    is_valid, error_message = validate_collection_name(collection)
+    if not is_valid:
+        console.print(f"[bold red]Error:[/bold red] {error_message}")
+        console.print("\n[yellow]Examples of valid names:[/yellow]")
+        console.print("  • my_notes")
+        console.print("  • work-docs")
+        console.print("  • project_2024")
+        raise typer.Exit(1)
+
+    config = get_config()
+
+    try:
+        # Create a VectorStore instance to access ChromaDB
+        vector_store = VectorStore(
+            persist_directory=Path(config["persist_directory"]),
+            collection_name=config["collection_name"],  # Use temp collection for init
+            embedding_model=config["embedding_model"],
+            ollama_base_url=config["ollama_base_url"],
+        )
+
+        # Check if collection already exists
+        if vector_store.collection_exists(collection):
+            console.print(f"[bold red]Error:[/bold red] Collection '{collection}' already exists")
+            console.print("\n[yellow]To view existing collection:[/yellow]")
+            console.print(f"  ragit show -c {collection}")
+            console.print(f"  ragit stats -c {collection}")
+            console.print("\n[yellow]To remove and recreate:[/yellow]")
+            console.print(f"  ragit remove -c {collection}")
+            console.print(f"  ragit create {collection}")
+            raise typer.Exit(1)
+
+        # Create the collection
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            console=console,
+        ) as progress:
+            task = progress.add_task(f"Creating collection '{collection}'...", total=None)
+            vector_store.create_collection(collection)
+            progress.update(task, completed=True)
+
+        # Success message
+        console.print(
+            f"\n[bold green]✓[/bold green] Collection '{collection}' created successfully"
+        )
+
+        # Set as default if requested
+        if set_default:
+            set_default_collection(collection)
+            console.print("[bold green]✓[/bold green] Set as default collection")
+            console.print("\nThis collection will be used for all commands unless -c is specified.")
+            console.print("\n[bold]Next steps:[/bold]")
+            console.print("  • Add documents:    [cyan]ragit add <path>[/cyan]")
+            console.print("  • View info:        [cyan]ragit stats[/cyan]")
+        else:
+            console.print("\nThe collection is ready to receive documents.")
+            console.print("\n[bold]Next steps:[/bold]")
+            console.print(f"  • Add documents:    [cyan]ragit add <path> -c {collection}[/cyan]")
+            console.print(f"  • Set as default:   [cyan]ragit switch {collection}[/cyan]")
+            console.print(f"  • View info:        [cyan]ragit stats -c {collection}[/cyan]")
+
+    except typer.Exit:
+        # Let typer.Exit bubble up without catching
+        raise
+    except ConnectionError as e:
+        console.print(f"[bold red]Error:[/bold red] {e}")
+        console.print("\n[yellow]Make sure Ollama is running:[/yellow] ollama serve")
+        raise typer.Exit(1)
+    except RuntimeError as e:
+        console.print("[bold red]Error:[/bold red] Failed to create collection")
+        console.print(f"{e}")
+        console.print("\n[yellow]Check:[/yellow]")
+        console.print("  • ChromaDB is running")
+        console.print(f"  • Write permissions for: {config['persist_directory']}")
         raise typer.Exit(1)
     except Exception as e:
         console.print(f"[bold red]Unexpected error:[/bold red] {e}")
