@@ -12,14 +12,17 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
+from rich.prompt import Confirm
 
 from ragit.core import (
     RAGEngine,
+    clear_default_collection,
     get_default_collection,
     set_default_collection,
     validate_collection_name,
 )
 from ragit.store import VectorStore
+
 
 # Load environment variables
 load_dotenv()
@@ -519,6 +522,220 @@ def switch(
         raise typer.Exit(1)
     except RuntimeError as e:
         console.print("[bold red]Error:[/bold red] Failed to switch collection")
+        console.print(f"{e}")
+        raise typer.Exit(1)
+    except Exception as e:
+        console.print(f"[bold red]Unexpected error:[/bold red] {e}")
+        raise typer.Exit(1)
+
+
+@app.command()
+def remove(
+    collection: str | None = typer.Option(
+        None, "-c", "--collection", help="Collection to remove or remove from"
+    ),
+    document: str | None = typer.Option(
+        None, "-d", "--document", help="Document pattern to remove from collection"
+    ),
+    force: bool = typer.Option(False, "-f", "--force", help="Skip confirmation prompt"),
+) -> None:
+    """Remove a collection or document(s) from a collection.
+
+    Examples:
+        ragit remove -c old-docs                    # Remove entire collection
+        ragit remove -c work-docs -d report.md      # Remove specific document
+        ragit remove -d notes.txt                   # Remove from default collection
+        ragit remove -c work-docs -d "2023-*.md"    # Remove with pattern
+    """
+    # Validate options
+    if not collection and not document:
+        console.print("[bold red]Error:[/bold red] Missing required options")
+        console.print("\n[yellow]Usage:[/yellow]")
+        console.print("  ragit remove -c <collection>                # Remove collection")
+        console.print(
+            "  ragit remove -d <document>                  # Remove document from default"
+        )
+        console.print(
+            "  ragit remove -c <collection> -d <document>  # Remove document from collection"
+        )
+        raise typer.Exit(1)
+
+    config = get_config()
+
+    # Determine collection to use
+    if document and not collection:
+        # Use default collection
+        collection = get_default_collection()
+        if not collection:
+            console.print(
+                "[bold red]Error:[/bold red] No default collection set and -c not specified"
+            )
+            console.print("\n[yellow]Options:[/yellow]")
+            console.print("  • Set default: [cyan]ragit switch <collection>[/cyan]")
+            console.print(
+                "  • Specify collection: [cyan]ragit remove -c <collection> -d <document>[/cyan]"
+            )
+            raise typer.Exit(1)
+
+    try:
+        # Create VectorStore instance
+        vector_store = VectorStore(
+            persist_directory=Path(config["persist_directory"]),
+            collection_name=config["collection_name"],
+            embedding_model=config["embedding_model"],
+            ollama_base_url=config["ollama_base_url"],
+        )
+
+        # Mode 1: Remove entire collection
+        if not document:
+            # Validate collection name
+            is_valid, error_message = validate_collection_name(collection)
+            if not is_valid:
+                console.print(f"[bold red]Error:[/bold red] {error_message}")
+                raise typer.Exit(1)
+
+            # Check if collection exists
+            if not vector_store.collection_exists(collection):
+                console.print(f"[bold red]Error:[/bold red] Collection '{collection}' not found")
+                console.print("\n[yellow]Available collections:[/yellow]")
+                console.print("  [cyan]ragit list[/cyan]")
+                raise typer.Exit(1)
+
+            # Get collection info for confirmation
+            info = vector_store.get_collection_info(collection)
+            doc_count = info["document_count"]
+            chunk_count = info["chunk_count"]
+
+            # Check if this is the default collection
+            default_collection = get_default_collection()
+            is_default = collection == default_collection
+
+            # Confirmation prompt
+            if not force:
+                console.print(
+                    f"\n[bold red]WARNING:[/bold red] You are about to delete collection '{collection}'"
+                )
+                console.print("\nThis will permanently delete:")
+                console.print(f"  • {doc_count:,} document{'s' if doc_count != 1 else ''}")
+                console.print(f"  • {chunk_count:,} chunk{'s' if chunk_count != 1 else ''}")
+                console.print("  • All associated embeddings")
+                if is_default:
+                    console.print("\n[yellow]Note:[/yellow] This is your default collection")
+                console.print("\n[bold]This action cannot be undone.[/bold]")
+
+                confirmed = Confirm.ask("\nAre you sure you want to continue?", default=False)
+                if not confirmed:
+                    console.print("\nOperation cancelled.")
+                    raise typer.Exit(0)
+
+            # Delete collection
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                console=console,
+            ) as progress:
+                task = progress.add_task(f"Deleting collection '{collection}'...", total=None)
+                vector_store.delete_collection_by_name(collection)
+                progress.update(task, completed=True)
+
+            # Clear default if needed
+            if is_default:
+                clear_default_collection()
+
+            # Success message
+            console.print(
+                f"\n[bold green]✓[/bold green] Collection '{collection}' has been deleted"
+            )
+            console.print(
+                f"\nDeleted: {doc_count:,} document{'s' if doc_count != 1 else ''}, {chunk_count:,} chunk{'s' if chunk_count != 1 else ''}"
+            )
+            if is_default:
+                console.print(
+                    "\n[yellow]Note:[/yellow] Default collection cleared. Use [cyan]ragit switch[/cyan] to set a new default."
+                )
+
+        # Mode 2: Remove document(s) from collection
+        else:
+            # Check if collection exists
+            if not vector_store.collection_exists(collection):
+                console.print(f"[bold red]Error:[/bold red] Collection '{collection}' not found")
+                console.print("\n[yellow]Available collections:[/yellow]")
+                console.print("  [cyan]ragit list[/cyan]")
+                raise typer.Exit(1)
+
+            # Find matching documents
+            documents = vector_store.find_documents(collection, document)
+
+            if not documents:
+                console.print(
+                    f"[bold red]Error:[/bold red] No documents matching '{document}' found in collection '{collection}'"
+                )
+                console.print("\n[yellow]Use this command to see available documents:[/yellow]")
+                console.print(f"  [cyan]ragit show -c {collection}[/cyan]")
+                raise typer.Exit(1)
+
+            # Calculate totals
+            total_chunks = sum(d["chunk_count"] for d in documents)
+
+            # Confirmation prompt
+            if not force:
+                console.print(
+                    f"\nFound {len(documents)} matching document{'s' if len(documents) != 1 else ''} in collection '{collection}':\n"
+                )
+                for i, doc in enumerate(documents, 1):
+                    filename = Path(doc["source"]).name
+                    console.print(
+                        f"  {i}. {filename} ({doc['chunk_count']} chunk{'s' if doc['chunk_count'] != 1 else ''})"
+                    )
+
+                console.print(
+                    f"\nTotal: {total_chunks:,} chunk{'s' if total_chunks != 1 else ''} will be deleted"
+                )
+
+                confirmed = Confirm.ask(
+                    "\nAre you sure you want to remove these documents?", default=False
+                )
+                if not confirmed:
+                    console.print("\nOperation cancelled.")
+                    raise typer.Exit(0)
+
+            # Delete documents
+            all_chunk_ids = []
+            for doc in documents:
+                all_chunk_ids.extend(doc["chunk_ids"])
+
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                console=console,
+            ) as progress:
+                task = progress.add_task("Removing documents...", total=None)
+                deleted_count = vector_store.delete_documents(collection, all_chunk_ids)
+                progress.update(task, completed=True)
+
+            # Success message
+            console.print(
+                f"\n[bold green]✓[/bold green] Removed {len(documents)} document{'s' if len(documents) != 1 else ''} from collection '{collection}'"
+            )
+            console.print("\nDeleted documents:")
+            for doc in documents:
+                filename = Path(doc["source"]).name
+                console.print(
+                    f"  • {filename} ({doc['chunk_count']} chunk{'s' if doc['chunk_count'] != 1 else ''})"
+                )
+            console.print(
+                f"\nTotal: {deleted_count:,} chunk{'s' if deleted_count != 1 else ''} deleted"
+            )
+
+    except typer.Exit:
+        # Let typer.Exit bubble up without catching
+        raise
+    except ConnectionError as e:
+        console.print(f"[bold red]Error:[/bold red] {e}")
+        console.print("\n[yellow]Make sure Ollama is running:[/yellow] ollama serve")
+        raise typer.Exit(1)
+    except RuntimeError as e:
+        console.print("[bold red]Error:[/bold red] Failed to remove")
         console.print(f"{e}")
         raise typer.Exit(1)
     except Exception as e:

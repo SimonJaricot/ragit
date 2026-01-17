@@ -109,6 +109,15 @@ def set_default_collection(collection_name: str) -> None:
     write_config(config)
 
 
+def clear_default_collection() -> None:
+    """Clear the default collection from config (if set)."""
+    config = read_config()
+    if "default_collection" in config:
+        del config["default_collection"]
+        config["last_updated"] = datetime.now().isoformat()
+        write_config(config)
+
+
 def validate_collection_name(name: str) -> tuple[bool, str]:
     """Validate collection name against ChromaDB requirements.
 
