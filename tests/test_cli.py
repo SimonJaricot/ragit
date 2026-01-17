@@ -308,6 +308,227 @@ class TestSwitchCommand:
             assert "error" in result.stdout.lower()
 
 
+class TestRemoveCommand:
+    """Tests for remove command."""
+
+    @pytest.fixture
+    def mock_store(self) -> Mock:
+        """Create mock vector store."""
+        store = Mock()
+        store.collection_exists.return_value = True
+        store.get_collection_info.return_value = {
+            "name": "test",
+            "chunk_count": 10,
+            "document_count": 2,
+        }
+        store.delete_collection_by_name.return_value = True
+        store.find_documents.return_value = [
+            {"source": "/path/to/doc1.md", "chunk_ids": ["id1", "id2"], "chunk_count": 2},
+            {"source": "/path/to/doc2.md", "chunk_ids": ["id3", "id4"], "chunk_count": 2},
+        ]
+        store.delete_documents.return_value = 4
+        return store
+
+    def test_remove_collection_with_force(self, mock_store: Mock) -> None:
+        """Test removing entire collection with --force flag."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.validate_collection_name", return_value=(True, None)),
+            patch("ragit.cli.get_default_collection", return_value=None),
+        ):
+            result = runner.invoke(app, ["remove", "-c", "test", "--force"])
+
+            assert result.exit_code == 0
+            assert "deleted" in result.stdout.lower()
+            mock_store.collection_exists.assert_called_once_with("test")
+            mock_store.get_collection_info.assert_called_once_with("test")
+            mock_store.delete_collection_by_name.assert_called_once_with("test")
+
+    def test_remove_collection_with_confirmation(self, mock_store: Mock) -> None:
+        """Test removing collection with user confirmation."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.validate_collection_name", return_value=(True, None)),
+            patch("ragit.cli.get_default_collection", return_value=None),
+            patch("ragit.cli.Confirm.ask", return_value=True),
+        ):
+            result = runner.invoke(app, ["remove", "-c", "test"])
+
+            assert result.exit_code == 0
+            assert "deleted" in result.stdout.lower()
+            mock_store.delete_collection_by_name.assert_called_once_with("test")
+
+    def test_remove_collection_cancelled(self, mock_store: Mock) -> None:
+        """Test removing collection when user cancels."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.validate_collection_name", return_value=(True, None)),
+            patch("ragit.cli.get_default_collection", return_value=None),
+            patch("ragit.cli.Confirm.ask", return_value=False),
+        ):
+            result = runner.invoke(app, ["remove", "-c", "test"])
+
+            assert result.exit_code == 0
+            assert "cancelled" in result.stdout.lower()
+            mock_store.delete_collection_by_name.assert_not_called()
+
+    def test_remove_collection_not_exists(self, mock_store: Mock) -> None:
+        """Test removing collection that doesn't exist."""
+        mock_store.collection_exists.return_value = False
+
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.validate_collection_name", return_value=(True, None)),
+        ):
+            result = runner.invoke(app, ["remove", "-c", "nonexistent", "--force"])
+
+            assert result.exit_code == 1
+            assert "not found" in result.stdout.lower()
+            mock_store.delete_collection_by_name.assert_not_called()
+
+    def test_remove_collection_invalid_name(self, mock_store: Mock) -> None:
+        """Test removing collection with invalid name."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch(
+                "ragit.cli.validate_collection_name",
+                return_value=(False, "Invalid collection name"),
+            ),
+        ):
+            result = runner.invoke(app, ["remove", "-c", "ab", "--force"])
+
+            assert result.exit_code == 1
+            assert "Error" in result.stdout
+            mock_store.delete_collection_by_name.assert_not_called()
+
+    def test_remove_default_collection(self, mock_store: Mock) -> None:
+        """Test removing default collection clears config."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.validate_collection_name", return_value=(True, None)),
+            patch("ragit.cli.get_default_collection", return_value="test"),
+            patch("ragit.cli.clear_default_collection") as mock_clear,
+        ):
+            result = runner.invoke(app, ["remove", "-c", "test", "--force"])
+
+            assert result.exit_code == 0
+            assert "deleted" in result.stdout.lower()
+            mock_clear.assert_called_once()
+
+    def test_remove_document_success(self, mock_store: Mock) -> None:
+        """Test removing document with --force flag."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.get_default_collection", return_value="test"),
+        ):
+            result = runner.invoke(app, ["remove", "-d", "doc1.md", "--force"])
+
+            assert result.exit_code == 0
+            assert "Removed" in result.stdout
+            mock_store.find_documents.assert_called_once_with("test", "doc1.md")
+            mock_store.delete_documents.assert_called_once()
+
+    def test_remove_document_with_collection(self, mock_store: Mock) -> None:
+        """Test removing document from specific collection."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.Confirm.ask", return_value=True),
+        ):
+            result = runner.invoke(app, ["remove", "-c", "work-docs", "-d", "report.md"])
+
+            assert result.exit_code == 0
+            assert "Removed" in result.stdout
+            mock_store.find_documents.assert_called_once_with("work-docs", "report.md")
+
+    def test_remove_document_with_pattern(self, mock_store: Mock) -> None:
+        """Test removing documents with pattern matching."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.get_default_collection", return_value="test"),
+        ):
+            result = runner.invoke(app, ["remove", "-d", "*.md", "--force"])
+
+            assert result.exit_code == 0
+            mock_store.find_documents.assert_called_once_with("test", "*.md")
+
+    def test_remove_document_no_matches(self, mock_store: Mock) -> None:
+        """Test removing document when no matches found."""
+        mock_store.find_documents.return_value = []
+
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.get_default_collection", return_value="test"),
+        ):
+            result = runner.invoke(app, ["remove", "-d", "nonexistent.md", "--force"])
+
+            assert result.exit_code == 1
+            assert "No documents matching" in result.stdout
+
+    def test_remove_document_no_default_collection(self, mock_store: Mock) -> None:
+        """Test removing document when no default collection set."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.get_default_collection", return_value=None),
+        ):
+            result = runner.invoke(app, ["remove", "-d", "doc.md", "--force"])
+
+            assert result.exit_code == 1
+            assert "No default collection" in result.stdout
+
+    def test_remove_document_collection_not_exists(self, mock_store: Mock) -> None:
+        """Test removing document from non-existent collection."""
+        mock_store.collection_exists.return_value = False
+
+        with patch("ragit.cli.VectorStore", return_value=mock_store):
+            result = runner.invoke(app, ["remove", "-c", "nonexistent", "-d", "doc.md", "--force"])
+
+            assert result.exit_code == 1
+            assert "not found" in result.stdout.lower()
+
+    def test_remove_no_options(self) -> None:
+        """Test remove command without sufficient options."""
+        result = runner.invoke(app, ["remove"])
+
+        assert result.exit_code == 1
+        assert "Missing required options" in result.stdout
+
+    def test_remove_collection_connection_error(self) -> None:
+        """Test remove command with connection error."""
+        with patch("ragit.cli.VectorStore", side_effect=ConnectionError("Cannot connect")):
+            result = runner.invoke(app, ["remove", "-c", "test", "--force"])
+
+            assert result.exit_code == 1
+            assert "Error" in result.stdout
+            assert "Ollama" in result.stdout
+
+    def test_remove_collection_runtime_error(self, mock_store: Mock) -> None:
+        """Test remove command with runtime error."""
+        mock_store.delete_collection_by_name.side_effect = RuntimeError("Delete failed")
+
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.validate_collection_name", return_value=(True, None)),
+            patch("ragit.cli.get_default_collection", return_value=None),
+        ):
+            result = runner.invoke(app, ["remove", "-c", "test", "--force"])
+
+            assert result.exit_code == 1
+            assert "Failed to remove" in result.stdout
+
+    def test_remove_document_cancelled(self, mock_store: Mock) -> None:
+        """Test removing document when user cancels."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.get_default_collection", return_value="test"),
+            patch("ragit.cli.Confirm.ask", return_value=False),
+        ):
+            result = runner.invoke(app, ["remove", "-d", "doc.md"])
+
+            assert result.exit_code == 0
+            assert "cancelled" in result.stdout.lower()
+            mock_store.delete_documents.assert_not_called()
+
+
 class TestCreateRAGEngine:
     """Tests for RAG engine creation."""
 

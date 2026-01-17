@@ -659,7 +659,7 @@ class TestIntegrationSwitchCollection:
                 persist_directory=temp_chroma_dir,
                 collection_name="collection1",
             )
-            store2 = VectorStore(
+            VectorStore(
                 persist_directory=temp_chroma_dir,
                 collection_name="collection2",
             )
@@ -693,3 +693,219 @@ class TestIntegrationSwitchCollection:
             # Get config and verify it uses the saved default
             config = get_config()
             assert config["collection_name"] == "test-collection"
+
+
+@pytest.mark.integration
+class TestIntegrationRemoveCommand:
+    """Integration tests for removing collections and documents."""
+
+    def test_remove_entire_collection(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test removing an entire collection."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            # Create store with test collection
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test_remove",
+            )
+
+            # Add some documents
+            texts = ["chunk 1", "chunk 2", "chunk 3"]
+            metadatas = [
+                {"source": "/path/to/doc1.md"},
+                {"source": "/path/to/doc1.md"},
+                {"source": "/path/to/doc2.md"},
+            ]
+            store.add_embeddings(texts, metadatas)
+
+            # Verify collection exists with data
+            assert store.collection_exists("test_remove")
+            info = store.get_collection_info("test_remove")
+            assert info["chunk_count"] == 3
+            assert info["document_count"] == 2
+
+            # Remove collection
+            result = store.delete_collection_by_name("test_remove")
+            assert result is True
+
+            # Verify collection is gone
+            assert not store.collection_exists("test_remove")
+
+    def test_remove_collection_that_does_not_exist(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test removing a collection that doesn't exist returns False."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test",
+            )
+
+            # Try to remove non-existent collection
+            result = store.delete_collection_by_name("nonexistent")
+            assert result is False
+
+    def test_remove_document_from_collection(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test removing specific documents from a collection."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            # Create store and add documents
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test_docs",
+            )
+
+            texts = ["chunk 1", "chunk 2", "chunk 3", "chunk 4"]
+            metadatas = [
+                {"source": "/path/to/doc1.md", "chunk_index": 0},
+                {"source": "/path/to/doc1.md", "chunk_index": 1},
+                {"source": "/path/to/doc2.md", "chunk_index": 0},
+                {"source": "/path/to/doc2.md", "chunk_index": 1},
+            ]
+            store.add_embeddings(texts, metadatas)
+
+            # Verify initial state
+            info = store.get_collection_info("test_docs")
+            assert info["chunk_count"] == 4
+            assert info["document_count"] == 2
+
+            # Find documents matching doc1.md
+            documents = store.find_documents("test_docs", "doc1.md")
+            assert len(documents) == 1
+            assert documents[0]["source"] == "/path/to/doc1.md"
+            assert documents[0]["chunk_count"] == 2
+
+            # Remove doc1.md
+            chunk_ids = documents[0]["chunk_ids"]
+            deleted_count = store.delete_documents("test_docs", chunk_ids)
+            assert deleted_count == 2
+
+            # Verify doc1 is removed but doc2 remains
+            info = store.get_collection_info("test_docs")
+            assert info["chunk_count"] == 2
+            assert info["document_count"] == 1
+
+    def test_remove_document_with_pattern_matching(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test removing multiple documents using pattern matching."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            # Create store and add documents
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test_pattern",
+            )
+
+            texts = ["chunk 1", "chunk 2", "chunk 3", "chunk 4", "chunk 5"]
+            metadatas = [
+                {"source": "/path/to/2023-report1.md"},
+                {"source": "/path/to/2023-report2.md"},
+                {"source": "/path/to/2024-report1.md"},
+                {"source": "/path/to/notes.txt"},
+                {"source": "/path/to/notes.txt"},
+            ]
+            store.add_embeddings(texts, metadatas)
+
+            # Find documents matching pattern "2023-*.md"
+            documents = store.find_documents("test_pattern", "2023-*.md")
+            assert len(documents) == 2
+
+            # Extract chunk IDs and remove
+            all_chunk_ids = []
+            for doc in documents:
+                all_chunk_ids.extend(doc["chunk_ids"])
+
+            deleted_count = store.delete_documents("test_pattern", all_chunk_ids)
+            assert deleted_count == 2
+
+            # Verify only 2024 report and notes remain
+            info = store.get_collection_info("test_pattern")
+            assert info["chunk_count"] == 3
+            assert info["document_count"] == 2
+
+    def test_remove_document_no_matches(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test finding documents when pattern doesn't match anything."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            # Create store and add documents
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test_nomatch",
+            )
+
+            texts = ["chunk 1", "chunk 2"]
+            metadatas = [
+                {"source": "/path/to/doc1.md"},
+                {"source": "/path/to/doc2.md"},
+            ]
+            store.add_embeddings(texts, metadatas)
+
+            # Try to find non-matching pattern
+            documents = store.find_documents("test_nomatch", "nonexistent*.txt")
+            assert len(documents) == 0
+
+    def test_remove_default_collection_clears_config(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test that removing default collection clears it from config."""
+        from ragit.core import (
+            clear_default_collection,
+            get_default_collection,
+            set_default_collection,
+        )
+
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            # Create store
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test_default",
+            )
+
+            # Set as default
+            set_default_collection("test_default")
+            assert get_default_collection() == "test_default"
+
+            # Remove collection
+            store.delete_collection_by_name("test_default")
+
+            # Clear default (simulating what CLI does)
+            clear_default_collection()
+
+            # Verify default is cleared
+            assert get_default_collection() is None
+
+    def test_remove_wildcard_pattern(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test removing documents with various wildcard patterns."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            # Create store and add documents
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test_wildcards",
+            )
+
+            texts = ["c1", "c2", "c3", "c4", "c5"]
+            metadatas = [
+                {"source": "/docs/report.md"},
+                {"source": "/docs/notes.md"},
+                {"source": "/docs/data.txt"},
+                {"source": "/images/photo.jpg"},
+                {"source": "/images/graphic.png"},
+            ]
+            store.add_embeddings(texts, metadatas)
+
+            # Test *.md pattern
+            md_docs = store.find_documents("test_wildcards", "*.md")
+            assert len(md_docs) == 2
+
+            # Test *.txt pattern
+            txt_docs = store.find_documents("test_wildcards", "*.txt")
+            assert len(txt_docs) == 1
+
+            # Test report* pattern
+            report_docs = store.find_documents("test_wildcards", "report*")
+            assert len(report_docs) == 1
