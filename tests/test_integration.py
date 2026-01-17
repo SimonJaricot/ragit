@@ -612,3 +612,32 @@ class TestIntegrationListCollections:
             info = store.get_collection_info("test")
             assert info["chunk_count"] == 4
             assert info["document_count"] == 2  # 2 unique files
+
+    def test_get_collection_info_with_source_metadata(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock, tmp_path: Path
+    ) -> None:
+        """Test collection info works with 'source' metadata (used by DocumentLoader)."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            # Create test files
+            file1 = tmp_path / "file1.md"
+            file2 = tmp_path / "file2.md"
+
+            # Create store
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test",
+            )
+
+            # Add chunks using 'source' metadata (as DocumentLoader does)
+            texts = ["chunk 1", "chunk 2", "chunk 3"]
+            metadatas = [
+                {"source": str(file1), "filename": "file1.md"},
+                {"source": str(file1), "filename": "file1.md"},
+                {"source": str(file2), "filename": "file2.md"},
+            ]
+            store.add_embeddings(texts, metadatas)
+
+            # Get collection info
+            info = store.get_collection_info("test")
+            assert info["chunk_count"] == 3
+            assert info["document_count"] == 2  # 2 unique files based on 'source'

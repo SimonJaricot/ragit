@@ -294,14 +294,17 @@ class VectorStore:
             collection = self._client.get_collection(name=collection_name)
             chunk_count = collection.count()
 
-            # Get unique document count by counting unique file_path values
+            # Get unique document count by counting unique source/file_path values
             if chunk_count > 0:
                 results = collection.get(include=["metadatas"])
                 unique_files = set()
                 if results["metadatas"]:
                     for metadata in results["metadatas"]:
-                        if metadata and "file_path" in metadata:
-                            unique_files.add(metadata["file_path"])
+                        if metadata:
+                            # Support both 'source' (used by DocumentLoader) and 'file_path'
+                            file_identifier = metadata.get("source") or metadata.get("file_path")
+                            if file_identifier:
+                                unique_files.add(file_identifier)
                 document_count = len(unique_files)
             else:
                 document_count = 0
