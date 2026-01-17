@@ -509,3 +509,106 @@ class TestIntegrationCollectionManagement:
             )
             assert store2.collection_exists("collection1")
             assert store2.collection_exists("collection2")
+
+
+@pytest.mark.integration
+class TestIntegrationListCollections:
+    """Integration tests for listing collections."""
+
+    def test_list_empty_collections(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test listing when no collections exist."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test",
+            )
+
+            # List should include only the default collection created during init
+            collections = store.list_collections()
+            assert len(collections) == 1
+            assert collections[0]["name"] == "test"
+
+    def test_list_multiple_collections(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test listing multiple collections."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="default",
+            )
+
+            # Create additional collections
+            store.create_collection("work")
+            store.create_collection("personal")
+
+            # List all collections
+            collections = store.list_collections()
+            assert len(collections) == 3
+
+            collection_names = {c["name"] for c in collections}
+            assert collection_names == {"default", "work", "personal"}
+
+    def test_list_collections_with_documents(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock, tmp_path: Path
+    ) -> None:
+        """Test collection info includes correct document and chunk counts."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            # Create test file
+            test_file = tmp_path / "test.md"
+            test_file.write_text("# Test\n\n" + "Test content. " * 100)
+
+            # Create store and add documents
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test",
+            )
+
+            # Add text chunks with file_path metadata
+            texts = ["chunk 1", "chunk 2", "chunk 3"]
+            metadatas = [
+                {"file_path": str(test_file), "chunk_index": 0},
+                {"file_path": str(test_file), "chunk_index": 1},
+                {"file_path": str(test_file), "chunk_index": 2},
+            ]
+            store.add_embeddings(texts, metadatas)
+
+            # Get collection info
+            info = store.get_collection_info("test")
+            assert info["name"] == "test"
+            assert info["chunk_count"] == 3
+            assert info["document_count"] == 1  # Only 1 unique file
+
+    def test_get_collection_info_multiple_files(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock, tmp_path: Path
+    ) -> None:
+        """Test collection info with multiple unique documents."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            # Create test files
+            file1 = tmp_path / "file1.md"
+            file2 = tmp_path / "file2.md"
+            file1.write_text("Content 1")
+            file2.write_text("Content 2")
+
+            # Create store
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test",
+            )
+
+            # Add chunks from multiple files
+            texts = ["chunk 1", "chunk 2", "chunk 3", "chunk 4"]
+            metadatas = [
+                {"file_path": str(file1)},
+                {"file_path": str(file1)},
+                {"file_path": str(file2)},
+                {"file_path": str(file2)},
+            ]
+            store.add_embeddings(texts, metadatas)
+
+            # Get collection info
+            info = store.get_collection_info("test")
+            assert info["chunk_count"] == 4
+            assert info["document_count"] == 2  # 2 unique files
