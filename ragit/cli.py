@@ -357,6 +357,103 @@ def create(
         raise typer.Exit(1)
 
 
+@app.command(name="list")
+def list_collections() -> None:
+    """List all collections with document counts."""
+    from rich.table import Table
+
+    from ragit.core import get_default_collection
+
+    config = get_config()
+
+    try:
+        # Create a VectorStore instance to access ChromaDB
+        vector_store = VectorStore(
+            persist_directory=Path(config["persist_directory"]),
+            collection_name=config["collection_name"],
+            embedding_model=config["embedding_model"],
+            ollama_base_url=config["ollama_base_url"],
+        )
+
+        # Get all collections
+        collections = vector_store.list_collections()
+
+        # Handle empty state
+        if not collections:
+            console.print("\n[yellow]No collections found.[/yellow]\n")
+            console.print("Create your first collection by adding documents:")
+            console.print("  [cyan]ragit add <path> -c <collection-name>[/cyan]\n")
+            console.print("Or add to the default collection:")
+            console.print("  [cyan]ragit add <path>[/cyan]")
+            return
+
+        # Get default collection
+        default_collection = get_default_collection()
+
+        # Sort: default first, then alphabetically
+        if default_collection:
+            collections.sort(key=lambda x: (x["name"] != default_collection, x["name"].lower()))
+        else:
+            collections.sort(key=lambda x: x["name"].lower())
+
+        # Create table
+        table = Table(show_header=True, header_style="bold cyan")
+        table.add_column("Collection", style="white", no_wrap=True)
+        table.add_column("Documents", justify="right", style="green")
+        table.add_column("Chunks", justify="right", style="blue")
+
+        # Add rows
+        total_docs = 0
+        total_chunks = 0
+        for col in collections:
+            name = col["name"]
+            docs = col["document_count"]
+            chunks = col["chunk_count"]
+
+            # Add asterisk for default collection
+            if name == default_collection:
+                name = f"* {name}"
+
+            table.add_row(
+                name,
+                f"{docs:,}",
+                f"{chunks:,}",
+            )
+
+            total_docs += docs
+            total_chunks += chunks
+
+        # Display table
+        console.print()
+        console.print(table)
+        console.print()
+
+        # Display summary
+        col_word = "collection" if len(collections) == 1 else "collections"
+        doc_word = "document" if total_docs == 1 else "documents"
+        chunk_word = "chunk" if total_chunks == 1 else "chunks"
+        console.print(
+            f"Total: {len(collections)} {col_word}, {total_docs:,} {doc_word}, {total_chunks:,} {chunk_word}"
+        )
+
+        if default_collection:
+            console.print("[dim]* indicates default collection[/dim]")
+
+    except ConnectionError as e:
+        console.print(f"[bold red]Error:[/bold red] {e}")
+        console.print("\n[yellow]Make sure Ollama is running:[/yellow] ollama serve")
+        raise typer.Exit(1)
+    except RuntimeError as e:
+        console.print(f"[bold red]Error:[/bold red] Failed to list collections")
+        console.print(f"{e}")
+        console.print(f"\n[yellow]Check:[/yellow]")
+        console.print(f"  • ChromaDB is accessible at: {config['persist_directory']}")
+        raise typer.Exit(1)
+    except Exception as e:
+        console.print(f"[bold red]Unexpected error:[/bold red] {e}")
+        raise typer.Exit(1)
+
+
 def interactive() -> None:
     """Interactive REPL mode for querying documents.
 
