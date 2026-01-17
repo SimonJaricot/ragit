@@ -255,3 +255,107 @@ def test_delete_collection_failure(vector_store: VectorStore) -> None:
 
     with pytest.raises(RuntimeError, match="Failed to delete collection"):
         vector_store.delete_collection()
+
+
+def test_get_collection_info_empty(vector_store: VectorStore) -> None:
+    """Test getting info for empty collection."""
+    mock_collection = Mock()
+    mock_collection.count.return_value = 0
+    # Reset the side_effect and set return_value for this specific test
+    vector_store._client.get_collection = Mock(return_value=mock_collection)
+
+    info = vector_store.get_collection_info("empty_collection")
+
+    assert info["name"] == "empty_collection"
+    assert info["chunk_count"] == 0
+    assert info["document_count"] == 0
+
+
+def test_get_collection_info_with_documents(vector_store: VectorStore) -> None:
+    """Test getting info for collection with documents."""
+    mock_collection = Mock()
+    mock_collection.count.return_value = 10
+    mock_collection.get.return_value = {
+        "metadatas": [
+            {"file_path": "/path/to/file1.md"},
+            {"file_path": "/path/to/file1.md"},  # Same file, multiple chunks
+            {"file_path": "/path/to/file2.md"},
+            {"file_path": "/path/to/file2.md"},
+            {"file_path": "/path/to/file3.md"},
+        ]
+    }
+    # Reset the side_effect and set return_value for this specific test
+    vector_store._client.get_collection = Mock(return_value=mock_collection)
+
+    info = vector_store.get_collection_info("test_collection")
+
+    assert info["name"] == "test_collection"
+    assert info["chunk_count"] == 10
+    assert info["document_count"] == 3  # 3 unique files
+
+
+def test_get_collection_info_failure(vector_store: VectorStore) -> None:
+    """Test error handling when getting collection info fails."""
+    vector_store._client.get_collection.side_effect = Exception("Collection not found")
+
+    with pytest.raises(RuntimeError, match="Failed to get collection info"):
+        vector_store.get_collection_info("nonexistent")
+
+
+def test_list_collections_empty(vector_store: VectorStore) -> None:
+    """Test listing collections when none exist."""
+    vector_store._client.list_collections.return_value = []
+
+    collections = vector_store.list_collections()
+
+    assert len(collections) == 0
+    assert collections == []
+
+
+def test_list_collections_multiple(vector_store: VectorStore) -> None:
+    """Test listing multiple collections."""
+    mock_col1 = Mock()
+    mock_col1.name = "collection1"
+    mock_col1.count.return_value = 5
+
+    mock_col2 = Mock()
+    mock_col2.name = "collection2"
+    mock_col2.count.return_value = 10
+
+    vector_store._client.list_collections.return_value = [mock_col1, mock_col2]
+
+    # Mock get_collection for get_collection_info calls
+    def get_collection_side_effect(name: str) -> Mock:
+        if name == "collection1":
+            col = Mock()
+            col.count.return_value = 5
+            col.get.return_value = {"metadatas": [{"file_path": "/file1.md"}]}
+            return col
+        elif name == "collection2":
+            col = Mock()
+            col.count.return_value = 10
+            col.get.return_value = {
+                "metadatas": [{"file_path": "/file2.md"}, {"file_path": "/file3.md"}]
+            }
+            return col
+        raise Exception("Collection not found")
+
+    vector_store._client.get_collection.side_effect = get_collection_side_effect
+
+    collections = vector_store.list_collections()
+
+    assert len(collections) == 2
+    assert collections[0]["name"] == "collection1"
+    assert collections[0]["chunk_count"] == 5
+    assert collections[0]["document_count"] == 1
+    assert collections[1]["name"] == "collection2"
+    assert collections[1]["chunk_count"] == 10
+    assert collections[1]["document_count"] == 2
+
+
+def test_list_collections_failure(vector_store: VectorStore) -> None:
+    """Test error handling when listing collections fails."""
+    vector_store._client.list_collections.side_effect = Exception("Database error")
+
+    with pytest.raises(RuntimeError, match="Failed to list collections"):
+        vector_store.list_collections()
