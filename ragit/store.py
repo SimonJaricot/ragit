@@ -274,3 +274,69 @@ class VectorStore:
         except Exception as e:
             logger.error(f"Failed to create collection '{collection_name}': {e}")
             raise RuntimeError(f"Failed to create collection: {e}") from e
+
+    def get_collection_info(self, collection_name: str) -> dict[str, Any]:
+        """Get information about a specific collection.
+
+        Args:
+            collection_name: Name of the collection
+
+        Returns:
+            Dictionary with keys:
+            - name: Collection name
+            - chunk_count: Total number of chunks
+            - document_count: Number of unique documents
+
+        Raises:
+            RuntimeError: If collection info retrieval fails
+        """
+        try:
+            collection = self._client.get_collection(name=collection_name)
+            chunk_count = collection.count()
+
+            # Get unique document count by counting unique file_path values
+            if chunk_count > 0:
+                results = collection.get(include=["metadatas"])
+                unique_files = set()
+                if results["metadatas"]:
+                    for metadata in results["metadatas"]:
+                        if metadata and "file_path" in metadata:
+                            unique_files.add(metadata["file_path"])
+                document_count = len(unique_files)
+            else:
+                document_count = 0
+
+            return {
+                "name": collection_name,
+                "chunk_count": chunk_count,
+                "document_count": document_count,
+            }
+        except Exception as e:
+            logger.error(f"Failed to get collection info for '{collection_name}': {e}")
+            raise RuntimeError(f"Failed to get collection info: {e}") from e
+
+    def list_collections(self) -> list[dict[str, Any]]:
+        """List all collections with their statistics.
+
+        Returns:
+            List of dictionaries, each containing:
+            - name: Collection name
+            - chunk_count: Total number of chunks
+            - document_count: Number of unique documents
+
+        Raises:
+            RuntimeError: If listing fails
+        """
+        try:
+            collections = self._client.list_collections()
+            result = []
+
+            for collection in collections:
+                info = self.get_collection_info(collection.name)
+                result.append(info)
+
+            logger.info(f"Listed {len(result)} collections")
+            return result
+        except Exception as e:
+            logger.error(f"Failed to list collections: {e}")
+            raise RuntimeError(f"Failed to list collections: {e}") from e
