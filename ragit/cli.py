@@ -13,7 +13,12 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
-from ragit.core import RAGEngine, set_default_collection, validate_collection_name
+from ragit.core import (
+    RAGEngine,
+    get_default_collection,
+    set_default_collection,
+    validate_collection_name,
+)
 from ragit.store import VectorStore
 
 # Load environment variables
@@ -40,17 +45,20 @@ def version_callback(value: bool) -> None:
 
 
 def get_config() -> dict[str, str]:
-    """Load configuration from environment variables.
+    """Load configuration from environment variables and user config.
 
     Returns:
         Dictionary containing configuration values
     """
+    # Get default collection from config file, fallback to env var, then "default"
+    default_collection = get_default_collection() or os.getenv("COLLECTION_NAME", "default")
+
     return {
         "ollama_base_url": os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
         "embedding_model": os.getenv("EMBEDDING_MODEL", "nomic-embed-text:137m-v1.5-fp16"),
         "llm_model": os.getenv("LLM_MODEL", "deepseek-r1:32b"),
         "persist_directory": os.getenv("PERSIST_DIRECTORY", "./.chroma_db"),
-        "collection_name": os.getenv("COLLECTION_NAME", "default"),
+        "collection_name": default_collection,
     }
 
 

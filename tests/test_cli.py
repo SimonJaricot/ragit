@@ -17,13 +17,14 @@ class TestConfig:
     def test_get_config_defaults(self) -> None:
         """Test getting configuration with defaults."""
         with patch.dict("os.environ", {}, clear=True):
-            config = get_config()
+            with patch("ragit.cli.get_default_collection", return_value=None):
+                config = get_config()
 
-            assert config["ollama_base_url"] == "http://localhost:11434"
-            assert config["embedding_model"] == "nomic-embed-text:137m-v1.5-fp16"
-            assert config["llm_model"] == "deepseek-r1:32b"
-            assert config["persist_directory"] == "./.chroma_db"
-            assert config["collection_name"] == "default"
+                assert config["ollama_base_url"] == "http://localhost:11434"
+                assert config["embedding_model"] == "nomic-embed-text:137m-v1.5-fp16"
+                assert config["llm_model"] == "deepseek-r1:32b"
+                assert config["persist_directory"] == "./.chroma_db"
+                assert config["collection_name"] == "default"
 
     def test_get_config_from_env(self) -> None:
         """Test getting configuration from environment variables."""
@@ -36,13 +37,30 @@ class TestConfig:
         }
 
         with patch.dict("os.environ", env_vars, clear=True):
-            config = get_config()
+            with patch("ragit.cli.get_default_collection", return_value=None):
+                config = get_config()
 
-            assert config["ollama_base_url"] == "http://custom:11434"
-            assert config["embedding_model"] == "custom-embed"
-            assert config["llm_model"] == "custom-llm"
-            assert config["persist_directory"] == "./custom_db"
-            assert config["collection_name"] == "custom"
+                assert config["ollama_base_url"] == "http://custom:11434"
+                assert config["embedding_model"] == "custom-embed"
+                assert config["llm_model"] == "custom-llm"
+                assert config["persist_directory"] == "./custom_db"
+                assert config["collection_name"] == "custom"
+
+    def test_get_config_with_saved_default(self) -> None:
+        """Test getting configuration with saved default collection."""
+        with patch.dict("os.environ", {}, clear=True):
+            with patch("ragit.cli.get_default_collection", return_value="my-collection"):
+                config = get_config()
+
+                assert config["collection_name"] == "my-collection"
+
+    def test_get_config_saved_default_overrides_env(self) -> None:
+        """Test saved default collection takes precedence over environment variable."""
+        with patch.dict("os.environ", {"COLLECTION_NAME": "env-collection"}, clear=True):
+            with patch("ragit.cli.get_default_collection", return_value="saved-collection"):
+                config = get_config()
+
+                assert config["collection_name"] == "saved-collection"
 
 
 class TestCLICommands:
