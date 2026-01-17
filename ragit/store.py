@@ -232,6 +232,30 @@ class VectorStore:
             logger.error(f"Failed to delete collection: {e}")
             raise RuntimeError(f"Failed to delete collection: {e}") from e
 
+    def delete_collection_by_name(self, collection_name: str) -> bool:
+        """Delete a collection by name.
+
+        Args:
+            collection_name: Name of the collection to delete
+
+        Returns:
+            True if deleted successfully, False if collection doesn't exist
+
+        Raises:
+            RuntimeError: If deletion fails
+        """
+        if not self.collection_exists(collection_name):
+            return False
+
+        try:
+            logger.warning(f"Deleting collection '{collection_name}'")
+            self._client.delete_collection(name=collection_name)
+            logger.info(f"Collection '{collection_name}' deleted successfully")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to delete collection '{collection_name}': {e}")
+            raise RuntimeError(f"Failed to delete collection: {e}") from e
+
     def collection_exists(self, collection_name: str) -> bool:
         """Check if a collection exists.
 
@@ -343,3 +367,89 @@ class VectorStore:
         except Exception as e:
             logger.error(f"Failed to list collections: {e}")
             raise RuntimeError(f"Failed to list collections: {e}") from e
+
+    def find_documents(self, collection_name: str, pattern: str) -> list[dict[str, Any]]:
+        """Find documents in collection matching pattern.
+
+        Args:
+            collection_name: Collection to search
+            pattern: Filename or path pattern (supports wildcards like *.md)
+
+        Returns:
+            List of dicts with document info:
+            - source: Document path/filename
+            - chunk_ids: List of chunk IDs for this document
+            - chunk_count: Number of chunks
+
+        Raises:
+            RuntimeError: If search fails
+        """
+        import fnmatch
+
+        try:
+            collection = self._client.get_collection(name=collection_name)
+            results = collection.get(include=["metadatas"])
+
+            # Group chunks by source document
+            documents: dict[str, list[str]] = {}
+            if results["ids"] and results["metadatas"]:
+                for chunk_id, metadata in zip(results["ids"], results["metadatas"]):
+                    if metadata:
+                        source = metadata.get("source") or metadata.get("file_path")
+                        if source and isinstance(source, str):
+                            # Match pattern against both full path and just filename
+                            filename = Path(source).name
+                            if fnmatch.fnmatch(source, pattern) or fnmatch.fnmatch(
+                                filename, pattern
+                            ):
+                                if source not in documents:
+                                    documents[source] = []
+                                documents[source].append(chunk_id)
+
+            # Convert to list format
+            result = [
+                {
+                    "source": source,
+                    "chunk_ids": chunk_ids,
+                    "chunk_count": len(chunk_ids),
+                }
+                for source, chunk_ids in documents.items()
+            ]
+
+            logger.info(
+                f"Found {len(result)} documents matching pattern '{pattern}' in collection '{collection_name}'"
+            )
+            return result
+
+        except Exception as e:
+            logger.error(
+                f"Failed to find documents matching '{pattern}' in collection '{collection_name}': {e}"
+            )
+            raise RuntimeError(f"Failed to find documents: {e}") from e
+
+    def delete_documents(self, collection_name: str, chunk_ids: list[str]) -> int:
+        """Delete specific documents (chunks) from collection.
+
+        Args:
+            collection_name: Collection to delete from
+            chunk_ids: List of chunk IDs to delete
+
+        Returns:
+            Number of chunks deleted
+
+        Raises:
+            RuntimeError: If deletion fails
+        """
+        if not chunk_ids:
+            return 0
+
+        try:
+            collection = self._client.get_collection(name=collection_name)
+            collection.delete(ids=chunk_ids)
+            logger.info(f"Deleted {len(chunk_ids)} chunks from collection '{collection_name}'")
+            return len(chunk_ids)
+        except Exception as e:
+            logger.error(
+                f"Failed to delete {len(chunk_ids)} chunks from collection '{collection_name}': {e}"
+            )
+            raise RuntimeError(f"Failed to delete documents: {e}") from e

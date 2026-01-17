@@ -359,3 +359,144 @@ def test_list_collections_failure(vector_store: VectorStore) -> None:
 
     with pytest.raises(RuntimeError, match="Failed to list collections"):
         vector_store.list_collections()
+
+
+def test_delete_collection_by_name(vector_store: VectorStore) -> None:
+    """Test deleting collection by name successfully."""
+    # Reset side_effect and make collection exist
+    vector_store._client.get_collection.side_effect = None
+    vector_store._client.get_collection.return_value = Mock()
+
+    result = vector_store.delete_collection_by_name("other-collection")
+
+    assert result is True
+    vector_store._client.delete_collection.assert_called_once_with(name="other-collection")
+
+
+def test_delete_collection_by_name_not_exists(vector_store: VectorStore) -> None:
+    """Test deleting non-existent collection."""
+    # Keep side_effect that raises exception
+    result = vector_store.delete_collection_by_name("nonexistent")
+
+    assert result is False
+    vector_store._client.delete_collection.assert_not_called()
+
+
+def test_delete_collection_by_name_failure(vector_store: VectorStore) -> None:
+    """Test deleting collection with failure."""
+    # Reset side_effect for get, but set side_effect for delete
+    vector_store._client.get_collection.side_effect = None
+    vector_store._client.get_collection.return_value = Mock()
+    vector_store._client.delete_collection.side_effect = Exception("Delete failed")
+
+    with pytest.raises(RuntimeError, match="Failed to delete collection"):
+        vector_store.delete_collection_by_name("test-collection")
+
+
+def test_find_documents(vector_store: VectorStore) -> None:
+    """Test finding documents by pattern."""
+    mock_collection = Mock()
+    mock_collection.get.return_value = {
+        "ids": ["id1", "id2", "id3", "id4"],
+        "metadatas": [
+            {"source": "/path/to/file1.md"},
+            {"source": "/path/to/file1.md"},
+            {"source": "/path/to/file2.md"},
+            {"source": "/path/to/other.txt"},
+        ],
+    }
+    # Reset side_effect
+    vector_store._client.get_collection.side_effect = None
+    vector_store._client.get_collection.return_value = mock_collection
+
+    # Test exact filename match
+    results = vector_store.find_documents("test", "file1.md")
+
+    assert len(results) == 1
+    assert results[0]["source"] == "/path/to/file1.md"
+    assert results[0]["chunk_count"] == 2
+    assert len(results[0]["chunk_ids"]) == 2
+
+
+def test_find_documents_wildcard(vector_store: VectorStore) -> None:
+    """Test finding documents with wildcard pattern."""
+    mock_collection = Mock()
+    mock_collection.get.return_value = {
+        "ids": ["id1", "id2", "id3"],
+        "metadatas": [
+            {"source": "/path/to/report-2024.md"},
+            {"source": "/path/to/report-2025.md"},
+            {"source": "/path/to/notes.txt"},
+        ],
+    }
+    # Reset side_effect
+    vector_store._client.get_collection.side_effect = None
+    vector_store._client.get_collection.return_value = mock_collection
+
+    # Test wildcard pattern
+    results = vector_store.find_documents("test", "report-*.md")
+
+    assert len(results) == 2
+    sources = [r["source"] for r in results]
+    assert "/path/to/report-2024.md" in sources
+    assert "/path/to/report-2025.md" in sources
+
+
+def test_find_documents_no_match(vector_store: VectorStore) -> None:
+    """Test finding documents with no matches."""
+    mock_collection = Mock()
+    mock_collection.get.return_value = {
+        "ids": ["id1", "id2"],
+        "metadatas": [
+            {"source": "/path/to/file1.md"},
+            {"source": "/path/to/file2.md"},
+        ],
+    }
+    # Reset side_effect
+    vector_store._client.get_collection.side_effect = None
+    vector_store._client.get_collection.return_value = mock_collection
+
+    results = vector_store.find_documents("test", "nonexistent.txt")
+
+    assert len(results) == 0
+
+
+def test_find_documents_failure(vector_store: VectorStore) -> None:
+    """Test finding documents with failure."""
+    # Keep side_effect that raises exception
+    with pytest.raises(RuntimeError, match="Failed to find documents"):
+        vector_store.find_documents("test", "*.md")
+
+
+def test_delete_documents(vector_store: VectorStore) -> None:
+    """Test deleting documents by chunk IDs."""
+    mock_collection = Mock()
+    # Reset side_effect
+    vector_store._client.get_collection.side_effect = None
+    vector_store._client.get_collection.return_value = mock_collection
+
+    chunk_ids = ["id1", "id2", "id3"]
+    result = vector_store.delete_documents("test", chunk_ids)
+
+    assert result == 3
+    mock_collection.delete.assert_called_once_with(ids=chunk_ids)
+
+
+def test_delete_documents_empty(vector_store: VectorStore) -> None:
+    """Test deleting with empty chunk ID list."""
+    result = vector_store.delete_documents("test", [])
+
+    assert result == 0
+    # delete_documents returns early for empty list, so delete should not be called on any collection
+
+
+def test_delete_documents_failure(vector_store: VectorStore) -> None:
+    """Test deleting documents with failure."""
+    mock_collection = Mock()
+    mock_collection.delete.side_effect = Exception("Delete failed")
+    # Reset side_effect for get
+    vector_store._client.get_collection.side_effect = None
+    vector_store._client.get_collection.return_value = mock_collection
+
+    with pytest.raises(RuntimeError, match="Failed to delete documents"):
+        vector_store.delete_documents("test", ["id1", "id2"])
