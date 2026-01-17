@@ -641,3 +641,55 @@ class TestIntegrationListCollections:
             info = store.get_collection_info("test")
             assert info["chunk_count"] == 3
             assert info["document_count"] == 2  # 2 unique files based on 'source'
+
+
+@pytest.mark.integration
+class TestIntegrationSwitchCollection:
+    """Integration tests for switching default collection."""
+
+    def test_switch_to_existing_collection(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock, tmp_path: Path
+    ) -> None:
+        """Test switching to an existing collection."""
+        from ragit.core import get_default_collection, set_default_collection
+
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            # Create two collections
+            store1 = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="collection1",
+            )
+            store2 = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="collection2",
+            )
+
+            # Set collection1 as default
+            set_default_collection("collection1")
+            assert get_default_collection() == "collection1"
+
+            # Verify collection1 exists
+            assert store1.collection_exists("collection1")
+
+            # Switch to collection2
+            set_default_collection("collection2")
+            assert get_default_collection() == "collection2"
+
+            # Switch back to collection1
+            set_default_collection("collection1")
+            assert get_default_collection() == "collection1"
+
+    def test_get_config_uses_saved_default(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test that get_config returns saved default collection."""
+        from ragit.cli import get_config
+        from ragit.core import set_default_collection
+
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            # Set a default collection
+            set_default_collection("test-collection")
+
+            # Get config and verify it uses the saved default
+            config = get_config()
+            assert config["collection_name"] == "test-collection"
