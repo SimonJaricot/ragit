@@ -393,7 +393,7 @@ class VectorStore:
             # Group chunks by source document
             documents: dict[str, list[str]] = {}
             if results["ids"] and results["metadatas"]:
-                for chunk_id, metadata in zip(results["ids"], results["metadatas"]):
+                for chunk_id, metadata in zip(results["ids"], results["metadatas"], strict=True):
                     if metadata:
                         source = metadata.get("source") or metadata.get("file_path")
                         if source and isinstance(source, str):

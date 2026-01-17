@@ -23,7 +23,6 @@ from ragit.core import (
 )
 from ragit.store import VectorStore
 
-
 # Load environment variables
 load_dotenv()
 
@@ -54,7 +53,7 @@ def get_config() -> dict[str, str]:
         Dictionary containing configuration values
     """
     # Get default collection from config file, fallback to env var, then "default"
-    default_collection = get_default_collection() or os.getenv("COLLECTION_NAME", "default")
+    default_collection = get_default_collection() or os.getenv("COLLECTION_NAME") or "default"
 
     return {
         "ollama_base_url": os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
@@ -588,6 +587,8 @@ def remove(
 
         # Mode 1: Remove entire collection
         if not document:
+            # At this point, collection must be set (validated at line 551)
+            assert collection is not None
             # Validate collection name
             is_valid, error_message = validate_collection_name(collection)
             if not is_valid:
@@ -656,6 +657,8 @@ def remove(
 
         # Mode 2: Remove document(s) from collection
         else:
+            # At this point, collection must be set (validated at lines 566-578)
+            assert collection is not None
             # Check if collection exists
             if not vector_store.collection_exists(collection):
                 console.print(f"[bold red]Error:[/bold red] Collection '{collection}' not found")
