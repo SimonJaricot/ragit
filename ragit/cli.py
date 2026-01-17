@@ -444,9 +444,9 @@ def list_collections() -> None:
         console.print("\n[yellow]Make sure Ollama is running:[/yellow] ollama serve")
         raise typer.Exit(1)
     except RuntimeError as e:
-        console.print(f"[bold red]Error:[/bold red] Failed to list collections")
+        console.print("[bold red]Error:[/bold red] Failed to list collections")
         console.print(f"{e}")
-        console.print(f"\n[yellow]Check:[/yellow]")
+        console.print("\n[yellow]Check:[/yellow]")
         console.print(f"  • ChromaDB is accessible at: {config['persist_directory']}")
         raise typer.Exit(1)
     except Exception as e:
