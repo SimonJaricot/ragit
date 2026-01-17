@@ -3,7 +3,9 @@
 This module contains the RAG engine, document loaders, and text processing.
 """
 
+import json
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -18,6 +20,136 @@ logger = logging.getLogger(__name__)
 
 # Supported file extensions
 SUPPORTED_EXTENSIONS = {".md", ".txt"}
+
+# Collection name validation pattern
+COLLECTION_NAME_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{1,61}[a-zA-Z0-9]$")
+
+
+def get_config_path() -> Path:
+    """Get the path to the configuration file.
+
+    Returns:
+        Path to config file (project-local first, then user home)
+    """
+    # Try project-local config first
+    local_config = Path.cwd() / ".ragit" / "config.json"
+    if local_config.exists():
+        return local_config
+
+    # Fall back to user home directory
+    home_config = Path.home() / ".ragit" / "config.json"
+    return home_config
+
+
+def read_config() -> dict[str, Any]:
+    """Read configuration from file.
+
+    Returns:
+        Configuration dictionary, or empty dict if not found
+    """
+    config_path = get_config_path()
+
+    if not config_path.exists():
+        return {}
+
+    try:
+        with open(config_path, encoding="utf-8") as f:
+            result: dict[str, Any] = json.load(f)
+            return result
+    except (OSError, json.JSONDecodeError) as e:
+        logger.warning(f"Failed to read config file {config_path}: {e}")
+        return {}
+
+
+def write_config(config: dict[str, Any]) -> None:
+    """Write configuration to file.
+
+    Args:
+        config: Configuration dictionary to write
+    """
+    config_path = get_config_path()
+
+    # Ensure directory exists
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Write atomically (temp file + rename)
+    temp_path = config_path.with_suffix(".tmp")
+    try:
+        with open(temp_path, "w", encoding="utf-8") as f:
+            json.dump(config, f, indent=2)
+        temp_path.rename(config_path)
+        logger.info(f"Configuration saved to {config_path}")
+    except Exception as e:
+        logger.error(f"Failed to write config file: {e}")
+        if temp_path.exists():
+            temp_path.unlink()
+        raise
+
+
+def get_default_collection() -> str | None:
+    """Get the default collection from config.
+
+    Returns:
+        Default collection name, or None if not set
+    """
+    config = read_config()
+    return config.get("default_collection")
+
+
+def set_default_collection(collection_name: str) -> None:
+    """Set the default collection in config.
+
+    Args:
+        collection_name: Name of collection to set as default
+    """
+    config = read_config()
+    config["default_collection"] = collection_name
+    config["last_updated"] = datetime.now().isoformat()
+    config["version"] = "1.0"
+    write_config(config)
+
+
+def validate_collection_name(name: str) -> tuple[bool, str]:
+    """Validate collection name against ChromaDB requirements.
+
+    Args:
+        name: Collection name to validate
+
+    Returns:
+        Tuple of (is_valid, error_message)
+    """
+    if not name:
+        return False, "Collection name cannot be empty"
+
+    if len(name) < 3:
+        return False, f"Collection name must be at least 3 characters long\nGiven: '{name}'"
+
+    if len(name) > 63:
+        truncated = name[:50] + "..."
+        return (
+            False,
+            f"Collection name must be 63 characters or less\nGiven: '{truncated}' ({len(name)} characters)",
+        )
+
+    if not name[0].isalnum():
+        return (
+            False,
+            f"Collection name must start with a letter or number\nGiven: '{name}'",
+        )
+
+    if not name[-1].isalnum():
+        return (
+            False,
+            f"Collection name must end with a letter or number\nGiven: '{name}'",
+        )
+
+    if not COLLECTION_NAME_PATTERN.match(name):
+        return (
+            False,
+            f"Collection name contains invalid characters\nGiven: '{name}'\nValid characters: letters, numbers, dots, underscores, hyphens",
+        )
+
+    return True, ""
 
 
 class DocumentLoader:
@@ -94,7 +226,7 @@ class DocumentLoader:
 
         # Directory - recursively find all supported files
         logger.info(f"Scanning directory: {path}")
-        files = []
+        files: list[Path] = []
         for ext in SUPPORTED_EXTENSIONS:
             files.extend(path.rglob(f"*{ext}"))
 

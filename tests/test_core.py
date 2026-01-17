@@ -1,12 +1,23 @@
 """Tests for core RAG functionality."""
 
+import json
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
 from langchain_core.documents import Document
 
-from ragit.core import DocumentLoader, RAGEngine, TextSplitter
+from ragit.core import (
+    DocumentLoader,
+    RAGEngine,
+    TextSplitter,
+    get_config_path,
+    get_default_collection,
+    read_config,
+    set_default_collection,
+    validate_collection_name,
+    write_config,
+)
 
 
 class TestDocumentLoader:
@@ -351,3 +362,205 @@ class TestRAGEngine:
         assert stats["llm_model"] == "test-model"
         assert stats["chunk_size"] == 1000
         assert stats["chunk_overlap"] == 200
+
+
+class TestCollectionNameValidation:
+    """Tests for collection name validation."""
+
+    def test_valid_names(self) -> None:
+        """Test valid collection names."""
+        valid_names = [
+            "my-notes",
+            "work_docs",
+            "project2024",
+            "technical_documentation",
+            "abc",  # minimum length
+            "a" * 63,  # maximum length
+            "test.collection",  # dots allowed in middle
+            "test-123_456",  # mix of allowed chars
+        ]
+
+        for name in valid_names:
+            is_valid, error = validate_collection_name(name)
+            assert is_valid, f"'{name}' should be valid, got error: {error}"
+            assert error == ""
+
+    def test_invalid_empty(self) -> None:
+        """Test empty collection name."""
+        is_valid, error = validate_collection_name("")
+        assert not is_valid
+        assert "cannot be empty" in error
+
+    def test_invalid_too_short(self) -> None:
+        """Test collection name too short."""
+        is_valid, error = validate_collection_name("ab")
+        assert not is_valid
+        assert "at least 3 characters" in error
+        assert "ab" in error
+
+    def test_invalid_too_long(self) -> None:
+        """Test collection name too long."""
+        long_name = "a" * 64
+        is_valid, error = validate_collection_name(long_name)
+        assert not is_valid
+        assert "63 characters or less" in error
+        assert "64" in error
+
+    def test_invalid_starts_with_number(self) -> None:
+        """Test collection name starting with number (now valid per ChromaDB)."""
+        is_valid, error = validate_collection_name("2024-project")
+        # ChromaDB allows starting with numbers
+        assert is_valid
+        assert error == ""
+
+    def test_invalid_starts_with_hyphen(self) -> None:
+        """Test collection name starting with hyphen."""
+        is_valid, error = validate_collection_name("-notes")
+        assert not is_valid
+        assert "start with a letter or number" in error
+
+    def test_invalid_starts_with_underscore(self) -> None:
+        """Test collection name starting with underscore."""
+        is_valid, error = validate_collection_name("_notes")
+        assert not is_valid
+        assert "start with a letter or number" in error
+
+    def test_invalid_ends_with_hyphen(self) -> None:
+        """Test collection name ending with hyphen."""
+        is_valid, error = validate_collection_name("notes-")
+        assert not is_valid
+        assert "end with a letter or number" in error
+
+    def test_invalid_contains_space(self) -> None:
+        """Test collection name with space."""
+        is_valid, error = validate_collection_name("my notes")
+        assert not is_valid
+        assert "invalid characters" in error
+        assert "my notes" in error
+
+    def test_invalid_contains_special_chars(self) -> None:
+        """Test collection name with special characters."""
+        invalid_names = [
+            ("my@collection", "invalid characters"),
+            ("test!", "end with a letter or number"),
+            ("test$name", "invalid characters"),
+        ]
+
+        for name, expected_message in invalid_names:
+            is_valid, error = validate_collection_name(name)
+            assert not is_valid, f"'{name}' should be invalid"
+            assert expected_message in error
+
+
+class TestConfigManagement:
+    """Tests for configuration management."""
+
+    def test_get_config_path_local(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test getting local config path when it exists."""
+        # Set up local config
+        monkeypatch.chdir(tmp_path)
+        local_config_dir = tmp_path / ".ragit"
+        local_config_dir.mkdir()
+        local_config = local_config_dir / "config.json"
+        local_config.write_text("{}")
+
+        config_path = get_config_path()
+        assert config_path == local_config
+
+    def test_get_config_path_home(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test getting home config path when local doesn't exist."""
+        # Set working directory without local config
+        monkeypatch.chdir(tmp_path)
+
+        # Mock home directory
+        home_dir = tmp_path / "home"
+        home_dir.mkdir()
+        monkeypatch.setenv("HOME", str(home_dir))
+
+        with patch("ragit.core.Path.home", return_value=home_dir):
+            config_path = get_config_path()
+            assert config_path == home_dir / ".ragit" / "config.json"
+
+    def test_read_config_empty(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test reading config when file doesn't exist."""
+        monkeypatch.chdir(tmp_path)
+        with patch("ragit.core.Path.home", return_value=tmp_path):
+            config = read_config()
+            assert config == {}
+
+    def test_read_config_success(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test reading config successfully."""
+        monkeypatch.chdir(tmp_path)
+        config_dir = tmp_path / ".ragit"
+        config_dir.mkdir()
+        config_file = config_dir / "config.json"
+        config_data = {"default_collection": "test-collection"}
+        config_file.write_text(json.dumps(config_data))
+
+        config = read_config()
+        assert config == config_data
+
+    def test_read_config_invalid_json(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test reading config with invalid JSON."""
+        monkeypatch.chdir(tmp_path)
+        config_dir = tmp_path / ".ragit"
+        config_dir.mkdir()
+        config_file = config_dir / "config.json"
+        config_file.write_text("invalid json{")
+
+        config = read_config()
+        assert config == {}  # Should return empty dict on error
+
+    def test_write_config(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test writing config successfully."""
+        monkeypatch.chdir(tmp_path)
+        with patch("ragit.core.Path.home", return_value=tmp_path):
+            config_data = {"default_collection": "my-collection", "version": "1.0"}
+            write_config(config_data)
+
+            # Verify file was written
+            config_file = tmp_path / ".ragit" / "config.json"
+            assert config_file.exists()
+
+            # Verify content
+            written_config = json.loads(config_file.read_text())
+            assert written_config == config_data
+
+    def test_get_default_collection_none(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test getting default collection when not set."""
+        monkeypatch.chdir(tmp_path)
+        with patch("ragit.core.Path.home", return_value=tmp_path):
+            default = get_default_collection()
+            assert default is None
+
+    def test_get_default_collection_set(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test getting default collection when set."""
+        monkeypatch.chdir(tmp_path)
+        config_dir = tmp_path / ".ragit"
+        config_dir.mkdir()
+        config_file = config_dir / "config.json"
+        config_file.write_text(json.dumps({"default_collection": "work-docs"}))
+
+        default = get_default_collection()
+        assert default == "work-docs"
+
+    def test_set_default_collection(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test setting default collection."""
+        monkeypatch.chdir(tmp_path)
+        with patch("ragit.core.Path.home", return_value=tmp_path):
+            set_default_collection("new-collection")
+
+            # Verify config was written
+            config_file = tmp_path / ".ragit" / "config.json"
+            assert config_file.exists()
+
+            config = json.loads(config_file.read_text())
+            assert config["default_collection"] == "new-collection"
+            assert "last_updated" in config
+            assert config["version"] == "1.0"

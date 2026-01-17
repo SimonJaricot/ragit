@@ -231,3 +231,46 @@ class VectorStore:
         except Exception as e:
             logger.error(f"Failed to delete collection: {e}")
             raise RuntimeError(f"Failed to delete collection: {e}") from e
+
+    def collection_exists(self, collection_name: str) -> bool:
+        """Check if a collection exists.
+
+        Args:
+            collection_name: Name of the collection to check
+
+        Returns:
+            True if collection exists, False otherwise
+        """
+        try:
+            self._client.get_collection(name=collection_name)
+            return True
+        except Exception:
+            return False
+
+    def create_collection(self, collection_name: str) -> bool:
+        """Create a new empty collection.
+
+        Args:
+            collection_name: Name of the collection to create
+
+        Returns:
+            True if created successfully, False if already exists
+
+        Raises:
+            RuntimeError: If creation fails
+        """
+        # Check if collection already exists
+        if self.collection_exists(collection_name):
+            return False
+
+        try:
+            logger.info(f"Creating new collection '{collection_name}'")
+            self._client.create_collection(
+                name=collection_name,
+                metadata={"hnsw:space": "cosine"},
+            )
+            logger.info(f"Collection '{collection_name}' created successfully")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to create collection '{collection_name}': {e}")
+            raise RuntimeError(f"Failed to create collection: {e}") from e

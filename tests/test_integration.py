@@ -427,3 +427,85 @@ class TestIntegrationErrorHandling:
             # Should raise ValueError for no documents
             with pytest.raises(ValueError, match="No supported documents"):
                 engine.add_documents([empty_dir])
+
+
+@pytest.mark.integration
+class TestIntegrationCollectionManagement:
+    """Integration tests for collection management functionality."""
+
+    def test_create_collection(self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock) -> None:
+        """Test creating a new collection."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="initial",
+            )
+
+            # Create a new collection
+            result = store.create_collection("new_test_collection")
+            assert result is True
+
+            # Verify it exists
+            assert store.collection_exists("new_test_collection")
+
+    def test_create_duplicate_collection(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test that creating an existing collection returns False."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test",
+            )
+
+            # Create collection first time
+            result1 = store.create_collection("duplicate_test")
+            assert result1 is True
+
+            # Try to create again
+            result2 = store.create_collection("duplicate_test")
+            assert result2 is False
+
+    def test_collection_exists_check(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test checking if collections exist."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test",
+            )
+
+            # Initial collection should exist (created by constructor)
+            assert store.collection_exists("test")
+
+            # Non-existent collection should return False
+            assert not store.collection_exists("nonexistent_collection")
+
+            # Create a new collection
+            store.create_collection("another_collection")
+            assert store.collection_exists("another_collection")
+
+    def test_multiple_collections_persistence(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test that multiple collections persist independently."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            # Create first store with collection1
+            store1 = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="collection1",
+            )
+            store1.create_collection("collection2")
+
+            # Verify both exist
+            assert store1.collection_exists("collection1")
+            assert store1.collection_exists("collection2")
+
+            # Create new store instance - should see both collections
+            store2 = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="collection1",
+            )
+            assert store2.collection_exists("collection1")
+            assert store2.collection_exists("collection2")
