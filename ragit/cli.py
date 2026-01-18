@@ -32,7 +32,16 @@ console = Console()
 # Create Typer app
 app = typer.Typer(
     name="ragit",
-    help="A local-first CLI for Retrieval-Augmented Generation using Ollama",
+    help="""A local-first CLI for Retrieval-Augmented Generation using Ollama
+
+QUICK START
+  ragit add ./docs              Add documents to default collection
+  ragit ask "your question"     Ask questions about your documents
+  ragit list                    View all collections
+  ragit                         Start interactive mode
+
+For detailed help on any command: ragit <command> --help
+""",
     add_completion=False,
 )
 
@@ -122,10 +131,7 @@ def main(
         is_eager=True,
     ),
 ) -> None:
-    """Ragit: Query your documents using local AI.
-
-    Run without commands to enter interactive mode.
-    """
+    """Main callback - enters interactive mode when no command is provided."""
     # If no command provided, enter interactive mode
     if ctx.invoked_subcommand is None:
         interactive()
