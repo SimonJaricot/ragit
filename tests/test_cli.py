@@ -529,6 +529,101 @@ class TestRemoveCommand:
             mock_store.delete_documents.assert_not_called()
 
 
+class TestShowCommand:
+    """Tests for show command."""
+
+    @pytest.fixture
+    def mock_store(self) -> Mock:
+        """Create mock vector store."""
+        store = Mock()
+        store.collection_exists.return_value = True
+        store.get_documents.return_value = [
+            {"source": "/path/to/doc1.md", "chunk_ids": ["id1", "id2"], "chunk_count": 2},
+            {"source": "/path/to/doc2.md", "chunk_ids": ["id3", "id4", "id5"], "chunk_count": 3},
+        ]
+        return store
+
+    def test_show_with_default_collection(self, mock_store: Mock) -> None:
+        """Test show command with default collection."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.get_default_collection", return_value="default"),
+        ):
+            result = runner.invoke(app, ["show"])
+
+            assert result.exit_code == 0
+            assert "doc1.md" in result.stdout
+            assert "doc2.md" in result.stdout
+            assert "2 documents" in result.stdout or "Total: 2" in result.stdout
+            mock_store.get_documents.assert_called_once_with("default")
+
+    def test_show_with_specific_collection(self, mock_store: Mock) -> None:
+        """Test show command with specific collection."""
+        with patch("ragit.cli.VectorStore", return_value=mock_store):
+            result = runner.invoke(app, ["show", "-c", "work-docs"])
+
+            assert result.exit_code == 0
+            assert "doc1.md" in result.stdout
+            assert "doc2.md" in result.stdout
+            mock_store.get_documents.assert_called_once_with("work-docs")
+
+    def test_show_empty_collection(self, mock_store: Mock) -> None:
+        """Test show command with empty collection."""
+        mock_store.get_documents.return_value = []
+
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.get_default_collection", return_value="empty"),
+        ):
+            result = runner.invoke(app, ["show"])
+
+            assert result.exit_code == 0
+            assert "empty" in result.stdout.lower()
+
+    def test_show_no_default_collection(self, mock_store: Mock) -> None:
+        """Test show command when no default collection set."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.get_default_collection", return_value=None),
+        ):
+            result = runner.invoke(app, ["show"])
+
+            assert result.exit_code == 1
+            assert "No default collection" in result.stdout
+
+    def test_show_collection_not_exists(self, mock_store: Mock) -> None:
+        """Test show command with non-existent collection."""
+        mock_store.collection_exists.return_value = False
+
+        with patch("ragit.cli.VectorStore", return_value=mock_store):
+            result = runner.invoke(app, ["show", "-c", "nonexistent"])
+
+            assert result.exit_code == 1
+            assert "not found" in result.stdout.lower()
+
+    def test_show_connection_error(self) -> None:
+        """Test show command with connection error."""
+        with patch("ragit.cli.VectorStore", side_effect=ConnectionError("Cannot connect")):
+            result = runner.invoke(app, ["show", "-c", "test"])
+
+            assert result.exit_code == 1
+            assert "Error" in result.stdout
+            assert "Ollama" in result.stdout
+
+    def test_show_runtime_error(self, mock_store: Mock) -> None:
+        """Test show command with runtime error."""
+        mock_store.get_documents.side_effect = RuntimeError("Failed to get documents")
+
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.get_default_collection", return_value="test"),
+        ):
+            result = runner.invoke(app, ["show"])
+
+            assert result.exit_code == 1
+            assert "Failed to show documents" in result.stdout
+
+
 class TestCreateRAGEngine:
     """Tests for RAG engine creation."""
 

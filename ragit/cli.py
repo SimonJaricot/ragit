@@ -746,6 +746,104 @@ def remove(
         raise typer.Exit(1)
 
 
+@app.command()
+def show(
+    collection: str | None = typer.Option(
+        None, "-c", "--collection", help="Collection to show documents from"
+    ),
+) -> None:
+    """Show all documents in a collection.
+
+    Examples:
+        ragit show                      # Show documents in default collection
+        ragit show -c work-docs         # Show documents in specific collection
+    """
+    config = get_config()
+
+    # Determine collection to use
+    if not collection:
+        collection = get_default_collection()
+        if not collection:
+            console.print(
+                "[bold red]Error:[/bold red] No default collection set and -c not specified"
+            )
+            console.print("\n[yellow]Options:[/yellow]")
+            console.print("  • Set default: [cyan]ragit switch <collection>[/cyan]")
+            console.print("  • Specify collection: [cyan]ragit show -c <collection>[/cyan]")
+            raise typer.Exit(1)
+
+    try:
+        # Create VectorStore instance
+        vector_store = VectorStore(
+            persist_directory=Path(config["persist_directory"]),
+            collection_name=config["collection_name"],
+            embedding_model=config["embedding_model"],
+            ollama_base_url=config["ollama_base_url"],
+        )
+
+        # Check if collection exists
+        if not vector_store.collection_exists(collection):
+            console.print(f"[bold red]Error:[/bold red] Collection '{collection}' not found")
+            console.print("\n[yellow]Available collections:[/yellow]")
+            console.print("  [cyan]ragit list[/cyan]")
+            raise typer.Exit(1)
+
+        # Get all documents from collection
+        documents = vector_store.get_documents(collection)
+
+        if not documents:
+            console.print(f"\n[yellow]Collection '{collection}' is empty[/yellow]")
+            console.print(
+                f"\n[dim]Add documents with:[/dim] [cyan]ragit add <path> -c {collection}[/cyan]"
+            )
+            return
+
+        # Display documents in table
+        from rich.table import Table
+
+        table = Table(
+            title=f"Documents in '{collection}'", show_header=True, header_style="bold cyan"
+        )
+        table.add_column("#", style="dim", width=4, justify="right")
+        table.add_column("Document", style="cyan", no_wrap=False)
+        table.add_column("Chunks", justify="right", style="green")
+
+        total_chunks = 0
+        for i, doc in enumerate(documents, 1):
+            filename = Path(doc["source"]).name
+            chunk_count = doc["chunk_count"]
+            total_chunks += chunk_count
+
+            table.add_row(
+                str(i),
+                filename,
+                str(chunk_count),
+            )
+
+        console.print()
+        console.print(table)
+        console.print()
+        console.print(
+            f"[dim]Total: {len(documents)} document{'s' if len(documents) != 1 else ''}, "
+            f"{total_chunks:,} chunk{'s' if total_chunks != 1 else ''}[/dim]"
+        )
+
+    except typer.Exit:
+        # Let typer.Exit bubble up without catching
+        raise
+    except ConnectionError as e:
+        console.print(f"[bold red]Error:[/bold red] {e}")
+        console.print("\n[yellow]Make sure Ollama is running:[/yellow] ollama serve")
+        raise typer.Exit(1)
+    except RuntimeError as e:
+        console.print("[bold red]Error:[/bold red] Failed to show documents")
+        console.print(f"{e}")
+        raise typer.Exit(1)
+    except Exception as e:
+        console.print(f"[bold red]Unexpected error:[/bold red] {e}")
+        raise typer.Exit(1)
+
+
 def interactive() -> None:
     """Interactive REPL mode for querying documents.
 
