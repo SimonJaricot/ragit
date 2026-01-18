@@ -465,70 +465,6 @@ def list_collections() -> None:
 
 
 @app.command()
-def switch(
-    collection: str = typer.Argument(..., help="Name of the collection to switch to"),
-) -> None:
-    """Switch the default collection.
-
-    The default collection is used when no -c flag is specified.
-
-    Examples:
-        ragit switch my-collection
-        ragit switch work-docs
-    """
-    # Validate collection name
-    is_valid, error_message = validate_collection_name(collection)
-    if not is_valid:
-        console.print(f"[bold red]Error:[/bold red] {error_message}")
-        raise typer.Exit(1)
-
-    config = get_config()
-
-    try:
-        # Create a VectorStore instance to access ChromaDB
-        vector_store = VectorStore(
-            persist_directory=Path(config["persist_directory"]),
-            collection_name=config["collection_name"],
-            embedding_model=config["embedding_model"],
-            ollama_base_url=config["ollama_base_url"],
-        )
-
-        # Check if collection exists
-        if not vector_store.collection_exists(collection):
-            console.print(f"[bold red]Error:[/bold red] Collection '{collection}' does not exist")
-            console.print("\n[yellow]Available collections:[/yellow]")
-            console.print("  [cyan]ragit list[/cyan]")
-            console.print("\n[yellow]To create this collection:[/yellow]")
-            console.print(f"  [cyan]ragit create {collection}[/cyan]")
-            raise typer.Exit(1)
-
-        # Set as default
-        set_default_collection(collection)
-
-        console.print(f"\n[bold green]✓[/bold green] Switched to collection '{collection}'")
-        console.print("\nThis collection will be used for all commands unless -c is specified.")
-        console.print("\n[bold]Next steps:[/bold]")
-        console.print('  • Ask questions:    [cyan]ragit ask "your question"[/cyan]')
-        console.print("  • Add documents:    [cyan]ragit add <path>[/cyan]")
-        console.print("  • View info:        [cyan]ragit stats[/cyan]")
-
-    except typer.Exit:
-        # Let typer.Exit bubble up without catching
-        raise
-    except ConnectionError as e:
-        console.print(f"[bold red]Error:[/bold red] {e}")
-        console.print("\n[yellow]Make sure Ollama is running:[/yellow] ollama serve")
-        raise typer.Exit(1)
-    except RuntimeError as e:
-        console.print("[bold red]Error:[/bold red] Failed to switch collection")
-        console.print(f"{e}")
-        raise typer.Exit(1)
-    except Exception as e:
-        console.print(f"[bold red]Unexpected error:[/bold red] {e}")
-        raise typer.Exit(1)
-
-
-@app.command()
 def remove(
     collection: str | None = typer.Option(
         None, "-c", "--collection", help="Collection to remove or remove from"
@@ -965,6 +901,70 @@ def stats(
         raise typer.Exit(1)
     except RuntimeError as e:
         console.print("[bold red]Error:[/bold red] Failed to get statistics")
+        console.print(f"{e}")
+        raise typer.Exit(1)
+    except Exception as e:
+        console.print(f"[bold red]Unexpected error:[/bold red] {e}")
+        raise typer.Exit(1)
+
+
+@app.command()
+def switch(
+    collection: str = typer.Argument(..., help="Name of the collection to switch to"),
+) -> None:
+    """Switch the default collection.
+
+    The default collection is used when no -c flag is specified.
+
+    Examples:
+        ragit switch my-collection
+        ragit switch work-docs
+    """
+    # Validate collection name
+    is_valid, error_message = validate_collection_name(collection)
+    if not is_valid:
+        console.print(f"[bold red]Error:[/bold red] {error_message}")
+        raise typer.Exit(1)
+
+    config = get_config()
+
+    try:
+        # Create a VectorStore instance to access ChromaDB
+        vector_store = VectorStore(
+            persist_directory=Path(config["persist_directory"]),
+            collection_name=config["collection_name"],
+            embedding_model=config["embedding_model"],
+            ollama_base_url=config["ollama_base_url"],
+        )
+
+        # Check if collection exists
+        if not vector_store.collection_exists(collection):
+            console.print(f"[bold red]Error:[/bold red] Collection '{collection}' does not exist")
+            console.print("\n[yellow]Available collections:[/yellow]")
+            console.print("  [cyan]ragit list[/cyan]")
+            console.print("\n[yellow]To create this collection:[/yellow]")
+            console.print(f"  [cyan]ragit create {collection}[/cyan]")
+            raise typer.Exit(1)
+
+        # Set as default
+        set_default_collection(collection)
+
+        console.print(f"\n[bold green]✓[/bold green] Switched to collection '{collection}'")
+        console.print("\nThis collection will be used for all commands unless -c is specified.")
+        console.print("\n[bold]Next steps:[/bold]")
+        console.print('  • Ask questions:    [cyan]ragit ask "your question"[/cyan]')
+        console.print("  • Add documents:    [cyan]ragit add <path>[/cyan]")
+        console.print("  • View info:        [cyan]ragit stats[/cyan]")
+
+    except typer.Exit:
+        # Let typer.Exit bubble up without catching
+        raise
+    except ConnectionError as e:
+        console.print(f"[bold red]Error:[/bold red] {e}")
+        console.print("\n[yellow]Make sure Ollama is running:[/yellow] ollama serve")
+        raise typer.Exit(1)
+    except RuntimeError as e:
+        console.print("[bold red]Error:[/bold red] Failed to switch collection")
         console.print(f"{e}")
         raise typer.Exit(1)
     except Exception as e:
