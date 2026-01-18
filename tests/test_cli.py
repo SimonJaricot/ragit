@@ -554,6 +554,8 @@ class TestShowCommand:
             assert result.exit_code == 0
             assert "doc1.md" in result.stdout
             assert "doc2.md" in result.stdout
+            assert "/path/to/doc1.md" in result.stdout
+            assert "/path/to/doc2.md" in result.stdout
             assert "2 documents" in result.stdout or "Total: 2" in result.stdout
             mock_store.get_documents.assert_called_once_with("default")
 
@@ -565,6 +567,8 @@ class TestShowCommand:
             assert result.exit_code == 0
             assert "doc1.md" in result.stdout
             assert "doc2.md" in result.stdout
+            assert "/path/to/doc1.md" in result.stdout
+            assert "/path/to/doc2.md" in result.stdout
             mock_store.get_documents.assert_called_once_with("work-docs")
 
     def test_show_empty_collection(self, mock_store: Mock) -> None:

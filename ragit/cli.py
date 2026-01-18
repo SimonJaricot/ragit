@@ -807,10 +807,12 @@ def show(
         table.add_column("#", style="dim", width=4, justify="right")
         table.add_column("Document", style="cyan", no_wrap=False)
         table.add_column("Chunks", justify="right", style="green")
+        table.add_column("Path", style="dim", no_wrap=False)
 
         total_chunks = 0
         for i, doc in enumerate(documents, 1):
-            filename = Path(doc["source"]).name
+            source_path = doc["source"]
+            filename = Path(source_path).name
             chunk_count = doc["chunk_count"]
             total_chunks += chunk_count
 
@@ -818,6 +820,7 @@ def show(
                 str(i),
                 filename,
                 str(chunk_count),
+                source_path,
             )
 
         console.print()
