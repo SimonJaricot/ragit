@@ -65,6 +65,54 @@ PERSIST_DIRECTORY=./.chroma_db
 
 ## 💻 Usage
 
+### Quick Start
+
+Get started with Ragit in three simple steps:
+
+```bash
+# 1. Add documents to the default collection
+uv run ragit add ./docs
+
+# 2. Ask questions about your documents
+uv run ragit ask "your question"
+
+# 3. View all collections
+uv run ragit list
+
+# Or start interactive mode
+uv run ragit
+```
+
+### Collection Management
+
+Ragit organizes documents into collections for better organization:
+
+```bash
+# Create a new collection
+uv run ragit create work-docs
+
+# Add documents to a specific collection
+uv run ragit add ./sources --collection work-docs
+
+# Switch default collection
+uv run ragit switch work-docs
+
+# List all collections
+uv run ragit list
+
+# Show documents in a collection
+uv run ragit show
+
+# View collection statistics
+uv run ragit stats
+
+# Remove documents or entire collections
+uv run ragit remove filename.md
+uv run ragit remove --collection old-docs
+```
+
+**Supported file types:** `.md` (Markdown), `.txt` (Plain text)
+
 ### Add Documents to the RAG System
 
 Add an entire directory:
@@ -81,8 +129,6 @@ Add documents to a specific collection:
 ```bash
 uv run ragit add ./sources --collection my-docs
 ```
-
-**Supported file types:** `.md` (Markdown), `.txt` (Plain text)
 
 ### Query Your Documents
 
