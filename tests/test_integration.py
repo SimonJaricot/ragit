@@ -1013,3 +1013,109 @@ class TestIntegrationShowCommand:
             assert documents[1]["source"] == "/b/banana.md"
             assert documents[2]["source"] == "/m/mango.md"
             assert documents[3]["source"] == "/z/zebra.md"
+
+
+@pytest.mark.integration
+class TestIntegrationStatsCommand:
+    """Integration tests for stats command."""
+
+    def test_stats_with_documents(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test stats command returns accurate statistics."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test_stats",
+            )
+
+            # Add multiple documents with different chunk counts
+            texts = ["chunk1", "chunk2", "chunk3", "chunk4", "chunk5"]
+            metadatas = [
+                {"source": "/docs/file1.md"},
+                {"source": "/docs/file1.md"},
+                {"source": "/docs/file2.md"},
+                {"source": "/docs/file3.txt"},
+                {"source": "/docs/file3.txt"},
+            ]
+            store.add_embeddings(texts, metadatas)
+
+            # Get stats
+            info = store.get_collection_info("test_stats")
+
+            assert info["name"] == "test_stats"
+            assert info["chunk_count"] == 5
+            assert info["document_count"] == 3
+
+    def test_stats_empty_collection(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test stats on empty collection."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="empty_stats",
+            )
+
+            info = store.get_collection_info("empty_stats")
+
+            assert info["name"] == "empty_stats"
+            assert info["chunk_count"] == 0
+            assert info["document_count"] == 0
+
+    def test_stats_file_type_distribution(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test stats includes file type information."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test_filetypes",
+            )
+
+            texts = ["c1", "c2", "c3", "c4"]
+            metadatas = [
+                {"source": "/docs/readme.md"},
+                {"source": "/docs/guide.md"},
+                {"source": "/docs/notes.txt"},
+                {"source": "/docs/changelog.txt"},
+            ]
+            store.add_embeddings(texts, metadatas)
+
+            documents = store.get_documents("test_filetypes")
+
+            # Count file types
+            file_types: dict[str, int] = {}
+            for doc in documents:
+                ext = Path(doc["source"]).suffix
+                file_types[ext] = file_types.get(ext, 0) + 1
+
+            assert file_types[".md"] == 2
+            assert file_types[".txt"] == 2
+
+    def test_stats_average_chunks_calculation(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test that average chunks per document is calculated correctly."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test_avg",
+            )
+
+            # 2 docs: one with 3 chunks, one with 1 chunk = avg 2.0
+            texts = ["c1", "c2", "c3", "c4"]
+            metadatas = [
+                {"source": "/file1.md"},
+                {"source": "/file1.md"},
+                {"source": "/file1.md"},
+                {"source": "/file2.md"},
+            ]
+            store.add_embeddings(texts, metadatas)
+
+            info = store.get_collection_info("test_avg")
+
+            assert info["chunk_count"] == 4
+            assert info["document_count"] == 2
+            avg = info["chunk_count"] / info["document_count"]
+            assert avg == 2.0

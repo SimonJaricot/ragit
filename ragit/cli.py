@@ -847,6 +847,131 @@ def show(
         raise typer.Exit(1)
 
 
+@app.command()
+def stats(
+    collection: str | None = typer.Option(
+        None, "-c", "--collection", help="Collection to show statistics for"
+    ),
+) -> None:
+    """Display detailed statistics for a collection.
+
+    Examples:
+        ragit stats                     # Stats for default collection
+        ragit stats -c work-docs        # Stats for specific collection
+    """
+    config = get_config()
+
+    # Determine collection to use
+    if not collection:
+        collection = get_default_collection()
+        if not collection:
+            console.print(
+                "[bold red]Error:[/bold red] No default collection set and -c not specified"
+            )
+            console.print("\n[yellow]Options:[/yellow]")
+            console.print("  • Set default: [cyan]ragit switch <collection>[/cyan]")
+            console.print("  • Specify collection: [cyan]ragit stats -c <collection>[/cyan]")
+            raise typer.Exit(1)
+
+    try:
+        # Create VectorStore instance
+        vector_store = VectorStore(
+            persist_directory=Path(config["persist_directory"]),
+            collection_name=config["collection_name"],
+            embedding_model=config["embedding_model"],
+            ollama_base_url=config["ollama_base_url"],
+        )
+
+        # Check if collection exists
+        if not vector_store.collection_exists(collection):
+            console.print(f"[bold red]Error:[/bold red] Collection '{collection}' not found")
+            console.print("\n[yellow]Available collections:[/yellow]")
+            console.print("  [cyan]ragit list[/cyan]")
+            raise typer.Exit(1)
+
+        # Get collection info
+        info = vector_store.get_collection_info(collection)
+        documents = vector_store.get_documents(collection)
+
+        # Calculate statistics
+        doc_count = info["document_count"]
+        chunk_count = info["chunk_count"]
+        avg_chunks = chunk_count / doc_count if doc_count > 0 else 0
+
+        # Get file type distribution
+        file_types: dict[str, int] = {}
+        if documents:
+            for doc in documents:
+                source_path = Path(doc["source"])
+                ext = source_path.suffix.lower() or "no extension"
+                file_types[ext] = file_types.get(ext, 0) + 1
+
+        # Display statistics
+        from rich.panel import Panel
+        from rich.table import Table
+
+        # Create main stats display
+        console.print()
+        console.print(
+            Panel.fit(
+                f"[bold cyan]{collection}[/bold cyan]",
+                title="Collection Statistics",
+                border_style="cyan",
+            )
+        )
+        console.print()
+
+        # Basic stats table
+        stats_table = Table(show_header=False, box=None, padding=(0, 2))
+        stats_table.add_column("Metric", style="dim")
+        stats_table.add_column("Value", style="bold cyan")
+
+        stats_table.add_row("Documents", f"{doc_count:,}")
+        stats_table.add_row("Chunks", f"{chunk_count:,}")
+        stats_table.add_row("Avg chunks/doc", f"{avg_chunks:.1f}")
+        stats_table.add_row("", "")
+        stats_table.add_row("Embedding model", config["embedding_model"])
+        stats_table.add_row("LLM model", config["llm_model"])
+        stats_table.add_row("", "")
+        stats_table.add_row("Storage location", config["persist_directory"])
+
+        console.print(stats_table)
+
+        # File types distribution (if any documents)
+        if file_types:
+            console.print()
+            console.print("[bold]File Types:[/bold]")
+            console.print()
+
+            types_table = Table(show_header=True, box=None, padding=(0, 2))
+            types_table.add_column("Type", style="cyan")
+            types_table.add_column("Count", justify="right", style="green")
+            types_table.add_column("Percentage", justify="right", style="dim")
+
+            for ext, count in sorted(file_types.items()):
+                percentage = (count / doc_count) * 100 if doc_count > 0 else 0
+                types_table.add_row(ext, str(count), f"{percentage:.1f}%")
+
+            console.print(types_table)
+
+        console.print()
+
+    except typer.Exit:
+        # Let typer.Exit bubble up without catching
+        raise
+    except ConnectionError as e:
+        console.print(f"[bold red]Error:[/bold red] {e}")
+        console.print("\n[yellow]Make sure Ollama is running:[/yellow] ollama serve")
+        raise typer.Exit(1)
+    except RuntimeError as e:
+        console.print("[bold red]Error:[/bold red] Failed to get statistics")
+        console.print(f"{e}")
+        raise typer.Exit(1)
+    except Exception as e:
+        console.print(f"[bold red]Unexpected error:[/bold red] {e}")
+        raise typer.Exit(1)
+
+
 def interactive() -> None:
     """Interactive REPL mode for querying documents.
 

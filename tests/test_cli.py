@@ -628,6 +628,139 @@ class TestShowCommand:
             assert "Failed to show documents" in result.stdout
 
 
+class TestStatsCommand:
+    """Tests for stats command."""
+
+    @pytest.fixture
+    def mock_store(self) -> Mock:
+        """Create mock vector store."""
+        store = Mock()
+        store.collection_exists.return_value = True
+        store.get_collection_info.return_value = {
+            "name": "default",
+            "chunk_count": 30,
+            "document_count": 3,
+        }
+        store.get_documents.return_value = [
+            {"source": "/path/to/doc1.md", "chunk_ids": ["id1", "id2"], "chunk_count": 2},
+            {"source": "/path/to/doc2.md", "chunk_ids": ["id3", "id4", "id5"], "chunk_count": 3},
+            {"source": "/path/to/doc3.txt", "chunk_ids": ["id6"], "chunk_count": 1},
+        ]
+        return store
+
+    def test_stats_with_default_collection(self, mock_store: Mock) -> None:
+        """Test stats command with default collection."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.get_default_collection", return_value="default"),
+        ):
+            result = runner.invoke(app, ["stats"])
+
+            assert result.exit_code == 0
+            assert "default" in result.stdout
+            assert "Documents" in result.stdout
+            assert "Chunks" in result.stdout
+            assert "30" in result.stdout
+            assert "3" in result.stdout
+            mock_store.get_collection_info.assert_called_once_with("default")
+
+    def test_stats_with_specific_collection(self, mock_store: Mock) -> None:
+        """Test stats command with specific collection."""
+        with patch("ragit.cli.VectorStore", return_value=mock_store):
+            result = runner.invoke(app, ["stats", "-c", "work-docs"])
+
+            assert result.exit_code == 0
+            assert "Documents" in result.stdout
+            assert "Chunks" in result.stdout
+            mock_store.get_collection_info.assert_called_once_with("work-docs")
+
+    def test_stats_shows_file_types(self, mock_store: Mock) -> None:
+        """Test stats command shows file type distribution."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.get_default_collection", return_value="default"),
+        ):
+            result = runner.invoke(app, ["stats"])
+
+            assert result.exit_code == 0
+            assert "File Types" in result.stdout
+            assert ".md" in result.stdout
+            assert ".txt" in result.stdout
+
+    def test_stats_shows_models(self, mock_store: Mock) -> None:
+        """Test stats command shows model configuration."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.get_default_collection", return_value="default"),
+        ):
+            result = runner.invoke(app, ["stats"])
+
+            assert result.exit_code == 0
+            assert "Embedding model" in result.stdout
+            assert "LLM model" in result.stdout
+
+    def test_stats_empty_collection(self, mock_store: Mock) -> None:
+        """Test stats command with empty collection."""
+        mock_store.get_collection_info.return_value = {
+            "name": "empty",
+            "chunk_count": 0,
+            "document_count": 0,
+        }
+        mock_store.get_documents.return_value = []
+
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.get_default_collection", return_value="empty"),
+        ):
+            result = runner.invoke(app, ["stats"])
+
+            assert result.exit_code == 0
+            assert "0" in result.stdout
+
+    def test_stats_no_default_collection(self, mock_store: Mock) -> None:
+        """Test stats command when no default collection set."""
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.get_default_collection", return_value=None),
+        ):
+            result = runner.invoke(app, ["stats"])
+
+            assert result.exit_code == 1
+            assert "No default collection" in result.stdout
+
+    def test_stats_collection_not_exists(self, mock_store: Mock) -> None:
+        """Test stats command with non-existent collection."""
+        mock_store.collection_exists.return_value = False
+
+        with patch("ragit.cli.VectorStore", return_value=mock_store):
+            result = runner.invoke(app, ["stats", "-c", "nonexistent"])
+
+            assert result.exit_code == 1
+            assert "not found" in result.stdout.lower()
+
+    def test_stats_connection_error(self) -> None:
+        """Test stats command with connection error."""
+        with patch("ragit.cli.VectorStore", side_effect=ConnectionError("Cannot connect")):
+            result = runner.invoke(app, ["stats", "-c", "test"])
+
+            assert result.exit_code == 1
+            assert "Error" in result.stdout
+            assert "Ollama" in result.stdout
+
+    def test_stats_runtime_error(self, mock_store: Mock) -> None:
+        """Test stats command with runtime error."""
+        mock_store.get_collection_info.side_effect = RuntimeError("Failed to get info")
+
+        with (
+            patch("ragit.cli.VectorStore", return_value=mock_store),
+            patch("ragit.cli.get_default_collection", return_value="test"),
+        ):
+            result = runner.invoke(app, ["stats"])
+
+            assert result.exit_code == 1
+            assert "Failed to get statistics" in result.stdout
+
+
 class TestCreateRAGEngine:
     """Tests for RAG engine creation."""
 
