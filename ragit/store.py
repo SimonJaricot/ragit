@@ -427,6 +427,56 @@ class VectorStore:
             )
             raise RuntimeError(f"Failed to find documents: {e}") from e
 
+    def get_documents(self, collection_name: str) -> list[dict[str, Any]]:
+        """Get all documents in a collection.
+
+        Args:
+            collection_name: Collection to retrieve documents from
+
+        Returns:
+            List of dicts with document info (sorted by source path):
+            - source: Document path/filename
+            - chunk_ids: List of chunk IDs for this document
+            - chunk_count: Number of chunks
+
+        Raises:
+            RuntimeError: If retrieval fails
+        """
+        try:
+            collection = self._client.get_collection(name=collection_name)
+            results = collection.get(include=["metadatas"])
+
+            # Group chunks by source document
+            documents: dict[str, list[str]] = {}
+            if results["ids"] and results["metadatas"]:
+                for chunk_id, metadata in zip(results["ids"], results["metadatas"], strict=True):
+                    if metadata:
+                        source = metadata.get("source") or metadata.get("file_path")
+                        if source and isinstance(source, str):
+                            if source not in documents:
+                                documents[source] = []
+                            documents[source].append(chunk_id)
+
+            # Convert to list format, sorted by source path
+            result = sorted(
+                [
+                    {
+                        "source": source,
+                        "chunk_ids": chunk_ids,
+                        "chunk_count": len(chunk_ids),
+                    }
+                    for source, chunk_ids in documents.items()
+                ],
+                key=lambda x: str(x["source"]),
+            )
+
+            logger.info(f"Retrieved {len(result)} documents from collection '{collection_name}'")
+            return result
+
+        except Exception as e:
+            logger.error(f"Failed to get documents from collection '{collection_name}': {e}")
+            raise RuntimeError(f"Failed to get documents: {e}") from e
+
     def delete_documents(self, collection_name: str, chunk_ids: list[str]) -> int:
         """Delete specific documents (chunks) from collection.
 

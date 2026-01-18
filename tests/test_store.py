@@ -468,6 +468,75 @@ def test_find_documents_failure(vector_store: VectorStore) -> None:
         vector_store.find_documents("test", "*.md")
 
 
+def test_get_documents(vector_store: VectorStore) -> None:
+    """Test getting all documents from collection."""
+    mock_collection = Mock()
+    mock_collection.get.return_value = {
+        "ids": ["id1", "id2", "id3", "id4"],
+        "metadatas": [
+            {"source": "/path/to/file1.md"},
+            {"source": "/path/to/file1.md"},
+            {"source": "/path/to/file2.md"},
+            {"source": "/path/to/file3.txt"},
+        ],
+    }
+    # Reset side_effect
+    vector_store._client.get_collection.side_effect = None
+    vector_store._client.get_collection.return_value = mock_collection
+
+    results = vector_store.get_documents("test")
+
+    assert len(results) == 3
+    # Should be sorted by source path
+    assert results[0]["source"] == "/path/to/file1.md"
+    assert results[0]["chunk_count"] == 2
+    assert results[1]["source"] == "/path/to/file2.md"
+    assert results[1]["chunk_count"] == 1
+    assert results[2]["source"] == "/path/to/file3.txt"
+    assert results[2]["chunk_count"] == 1
+
+
+def test_get_documents_empty(vector_store: VectorStore) -> None:
+    """Test getting documents from empty collection."""
+    mock_collection = Mock()
+    mock_collection.get.return_value = {"ids": [], "metadatas": []}
+    # Reset side_effect
+    vector_store._client.get_collection.side_effect = None
+    vector_store._client.get_collection.return_value = mock_collection
+
+    results = vector_store.get_documents("test")
+
+    assert len(results) == 0
+
+
+def test_get_documents_with_file_path_metadata(vector_store: VectorStore) -> None:
+    """Test getting documents with file_path metadata key."""
+    mock_collection = Mock()
+    mock_collection.get.return_value = {
+        "ids": ["id1", "id2"],
+        "metadatas": [
+            {"file_path": "/docs/file1.md"},
+            {"file_path": "/docs/file2.md"},
+        ],
+    }
+    # Reset side_effect
+    vector_store._client.get_collection.side_effect = None
+    vector_store._client.get_collection.return_value = mock_collection
+
+    results = vector_store.get_documents("test")
+
+    assert len(results) == 2
+    assert results[0]["source"] == "/docs/file1.md"
+    assert results[1]["source"] == "/docs/file2.md"
+
+
+def test_get_documents_failure(vector_store: VectorStore) -> None:
+    """Test getting documents with failure."""
+    # Keep side_effect that raises exception
+    with pytest.raises(RuntimeError, match="Failed to get documents"):
+        vector_store.get_documents("test")
+
+
 def test_delete_documents(vector_store: VectorStore) -> None:
     """Test deleting documents by chunk IDs."""
     mock_collection = Mock()

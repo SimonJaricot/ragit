@@ -909,3 +909,107 @@ class TestIntegrationRemoveCommand:
             # Test report* pattern
             report_docs = store.find_documents("test_wildcards", "report*")
             assert len(report_docs) == 1
+
+
+@pytest.mark.integration
+class TestIntegrationShowCommand:
+    """Integration tests for showing documents in collections."""
+
+    def test_get_documents_from_collection(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test getting all documents from a collection."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            # Create store and add documents
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test_show",
+            )
+
+            texts = ["chunk 1", "chunk 2", "chunk 3", "chunk 4"]
+            metadatas = [
+                {"source": "/docs/file1.md"},
+                {"source": "/docs/file1.md"},
+                {"source": "/docs/file2.md"},
+                {"source": "/docs/file3.txt"},
+            ]
+            store.add_embeddings(texts, metadatas)
+
+            # Get all documents
+            documents = store.get_documents("test_show")
+
+            assert len(documents) == 3
+            # Should be sorted by source path
+            assert documents[0]["source"] == "/docs/file1.md"
+            assert documents[0]["chunk_count"] == 2
+            assert documents[1]["source"] == "/docs/file2.md"
+            assert documents[1]["chunk_count"] == 1
+            assert documents[2]["source"] == "/docs/file3.txt"
+            assert documents[2]["chunk_count"] == 1
+
+    def test_get_documents_empty_collection(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test getting documents from an empty collection."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="empty_collection",
+            )
+
+            documents = store.get_documents("empty_collection")
+
+            assert len(documents) == 0
+
+    def test_get_documents_with_file_path_metadata(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test getting documents with file_path metadata key."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test_filepath",
+            )
+
+            texts = ["chunk 1", "chunk 2"]
+            metadatas = [
+                {"file_path": "/projects/readme.md"},
+                {"file_path": "/projects/changelog.md"},
+            ]
+            store.add_embeddings(texts, metadatas)
+
+            documents = store.get_documents("test_filepath")
+
+            assert len(documents) == 2
+            sources = [doc["source"] for doc in documents]
+            assert "/projects/changelog.md" in sources
+            assert "/projects/readme.md" in sources
+
+    def test_get_documents_sorted_by_path(
+        self, temp_chroma_dir: Path, mock_ollama_embeddings: Mock
+    ) -> None:
+        """Test that documents are sorted by source path."""
+        with patch("ragit.store.OllamaEmbeddings", return_value=mock_ollama_embeddings):
+            store = VectorStore(
+                persist_directory=temp_chroma_dir,
+                collection_name="test_sorting",
+            )
+
+            # Add in random order
+            texts = ["c1", "c2", "c3", "c4"]
+            metadatas = [
+                {"source": "/z/zebra.md"},
+                {"source": "/a/apple.md"},
+                {"source": "/m/mango.md"},
+                {"source": "/b/banana.md"},
+            ]
+            store.add_embeddings(texts, metadatas)
+
+            documents = store.get_documents("test_sorting")
+
+            # Should be sorted alphabetically
+            assert len(documents) == 4
+            assert documents[0]["source"] == "/a/apple.md"
+            assert documents[1]["source"] == "/b/banana.md"
+            assert documents[2]["source"] == "/m/mango.md"
+            assert documents[3]["source"] == "/z/zebra.md"
